@@ -184,6 +184,39 @@ func truncateContent(s string, maxRunes int) string {
 	return string(runes[:maxRunes-markerLen]) + truncationMarker
 }
 
+type timeoutMessageGroup struct {
+	content      string
+	channels     []snowflake.ID
+	channelCount map[snowflake.ID]int
+}
+
+// groupTimeoutMessages groups exact copies and preserves first-seen text and
+// channel order. Compare full contents so truncation cannot merge variants.
+func groupTimeoutMessages(msgs []*messageDetails) []timeoutMessageGroup {
+	var groups []timeoutMessageGroup
+	for _, m := range msgs {
+		var group *timeoutMessageGroup
+		for i := range groups {
+			if m.Content == groups[i].content {
+				group = &groups[i]
+				break
+			}
+		}
+		if group == nil {
+			groups = append(groups, timeoutMessageGroup{
+				content:      m.Content,
+				channelCount: make(map[snowflake.ID]int),
+			})
+			group = &groups[len(groups)-1]
+		}
+		if group.channelCount[m.ChannelID] == 0 {
+			group.channels = append(group.channels, m.ChannelID)
+		}
+		group.channelCount[m.ChannelID]++
+	}
+	return groups
+}
+
 func createTimeoutMessage(e *events.GuildMessageCreate, msgs []*messageDetails, deletedCount int) discord.MessageCreate {
 	summary := fmt.Sprintf("User %s has been timed out for spamming. Deleted %d messages.", e.Message.Author.Username, deletedCount)
 
@@ -194,10 +227,15 @@ func createTimeoutMessage(e *events.GuildMessageCreate, msgs []*messageDetails, 
 	const omissionReserveText = 64
 	omitted := 0
 
-	for i, m := range msgs {
-		content := truncateContent(m.Content, maxPerMessageContent)
+	groups := groupTimeoutMessages(msgs)
+	for i, group := range groups {
+		content := truncateContent(group.content, maxPerMessageContent)
 		contentText := fmt.Sprintf(">>> %s", content)
-		channelText := fmt.Sprintf("-# Channel: <#%d>", m.ChannelID)
+		channels := make([]string, len(group.channels))
+		for j, channelID := range group.channels {
+			channels[j] = fmt.Sprintf("<#%d> ×%d", channelID, group.channelCount[channelID])
+		}
+		channelText := "-# Channels: " + strings.Join(channels, ", ")
 
 		// Each entry adds 1 container + 2 text displays.
 		const addComponents = 3
@@ -206,7 +244,7 @@ func createTimeoutMessage(e *events.GuildMessageCreate, msgs []*messageDetails, 
 		// Reserve budget for a possible "N omitted" notice if there are more entries after this one.
 		reserveComponents := 0
 		reserveText := 0
-		if i < len(msgs)-1 {
+		if i < len(groups)-1 {
 			reserveComponents = 1
 			reserveText = omissionReserveText
 		}
@@ -214,7 +252,7 @@ func createTimeoutMessage(e *events.GuildMessageCreate, msgs []*messageDetails, 
 		if len(components)+1+reserveComponents > maxTopLevelComponents ||
 			totalComponents+addComponents+reserveComponents > maxTotalComponents ||
 			totalText+addText+reserveText > maxTotalTextLength {
-			omitted = len(msgs) - i
+			omitted = len(groups) - i
 			break
 		}
 
@@ -227,7 +265,7 @@ func createTimeoutMessage(e *events.GuildMessageCreate, msgs []*messageDetails, 
 	}
 
 	if omitted > 0 {
-		components = append(components, discord.NewTextDisplayf("-# … and %d more message(s) omitted.", omitted))
+		components = append(components, discord.NewTextDisplayf("-# … and %d more message group(s) omitted.", omitted))
 	}
 
 	return discord.NewMessageCreateV2(components...)
