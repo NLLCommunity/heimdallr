@@ -33,6 +33,7 @@ import (
 	"github.com/NLLCommunity/heimdallr/interactions/quote"
 	"github.com/NLLCommunity/heimdallr/interactions/role_button"
 	"github.com/NLLCommunity/heimdallr/interactions/timeout"
+	"github.com/NLLCommunity/heimdallr/interactions/votekick"
 	"github.com/NLLCommunity/heimdallr/listeners"
 	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/rave"
@@ -121,19 +122,22 @@ func main() {
 		bot.WithEventListenerFunc(listeners.OnReady),
 		bot.WithEventListenerFunc(listeners.OnWarnedUserJoin),
 		bot.WithEventListenerFunc(listeners.OnGatekeepUserJoin),
+		bot.WithEventListenerFunc(listeners.OnGatekeepUserLeave),
+		bot.WithEventListenerFunc(listeners.OnGatekeepGuildReady),
+		bot.WithEventListenerFunc(listeners.OnGatekeepGuildAvailable),
 		bot.WithEventListenerFunc(listeners.OnUserJoin),
 		bot.WithEventListenerFunc(listeners.OnUserLeave),
 		bot.WithEventListenerFunc(listeners.OnBirthdayMemberLeave),
 		bot.WithEventListenerFunc(listeners.OnMemberBan),
 		bot.WithEventListenerFunc(listeners.OnAuditLogKick),
-		bot.WithEventListenerFunc(listeners.OnAntispamMessageCreate),
+		bot.WithEventListenerFunc(listeners.OnModerationMessageCreate),
 		bot.WithEventListenerFunc(listeners.OnAuditMemberUpdate),
 		bot.WithEventListenerFunc(listeners.OnAuditMessageUpdate),
 		bot.WithEventListenerFunc(listeners.OnAuditMessageDelete),
 		bot.WithEventListenerFunc(listeners.OnAuditMemberBan),
 		bot.WithEventListenerFunc(listeners.OnAuditGuildUnban),
 		bot.WithEventListenerFunc(listeners.OnAuditNativeEnrichment),
-		bot.WithGatewayConfigOpts(gateway.WithIntents(intents)),
+		bot.WithGatewayConfigOpts(gateway.WithIntents(intents), gateway.WithEnableRawEvents(true)),
 		bot.WithCacheConfigOpts(
 			cache.WithCaches(cache.FlagsAll),
 		),
@@ -163,6 +167,7 @@ func main() {
 		role_button.Interactions,
 		modmail.Interactions,
 		timeout.Interactions,
+		votekick.Interactions,
 	)
 
 	if err != nil {
@@ -179,6 +184,8 @@ func main() {
 	pruneAuditLogTask := scheduled_tasks.PruneAuditLogScheduledTask()
 	removeExpiredMessagesTask := scheduled_tasks.RemoveExpiredMessagesInTTLCache()
 	birthdayAnnouncementsTask := scheduled_tasks.BirthdayAnnouncementsScheduledTask(client.Client)
+	votekickTask := votekick.StartFinalizer(client.Rest, client.ID())
+	votekickRejoins := scheduled_tasks.VotekickRejoinsScheduledTask(client.Client)
 
 	webCtx, cancelWeb := context.WithCancel(context.Background())
 	defer cancelWeb()
@@ -213,6 +220,8 @@ func main() {
 	pruneAuditLogTask.Stop()
 	removeExpiredMessagesTask.Stop()
 	birthdayAnnouncementsTask.Stop()
+	votekickTask.Stop()
+	votekickRejoins.Stop()
 	// Close ONLY the gateway first so listeners stop firing and can't
 	// refill the audit buffer after the flush below. We deliberately keep
 	// the REST client and caches alive: in-flight web requests still need

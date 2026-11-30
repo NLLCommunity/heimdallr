@@ -1,0 +1,82 @@
+package partials
+
+import "github.com/NLLCommunity/heimdallr/gatekeep"
+
+type GatekeepPreviewData struct {
+	MemberID string
+	Error string
+	Issues []gatekeep.RuleIssue
+	Result gatekeep.Evaluation
+	Unavailable []string
+	AccountAge string
+	Snapshot string
+}
+
+templ GatekeepPreview(data GatekeepPreviewData) {
+	<div id="gatekeep-preview-result" aria-live="polite">
+		if data.Error != "" {
+			<p class="alert alert-error" role="alert">{ data.Error }</p>
+			if len(data.Issues) > 0 {
+				<ul>
+					for _, issue := range data.Issues {
+						<li>{ issue.Error() }</li>
+					}
+				</ul>
+			}
+		} else if data.MemberID != "" {
+			if data.Result.Approve {
+				<p><strong>Would approve automatically</strong></p>
+			} else {
+				<p><strong>Would require review</strong></p>
+			}
+			<p>Member <code>{ data.MemberID }</code> · Account age <code>{ data.AccountAge }</code></p>
+			if len(data.Result.Outcomes) > 0 {
+				<ul>
+					for _, outcome := range data.Result.Outcomes {
+						<li>
+							<strong>{ outcome.RuleName }</strong>
+							if outcome.Err != nil {
+								<span> · { outcome.Err.Error() }</span>
+							} else if outcome.Matched {
+								<span> · Matched</span>
+							} else {
+								<span> · No match</span>
+							}
+						</li>
+					}
+				</ul>
+			} else {
+				<p>No enabled rules.</p>
+			}
+			if len(data.Unavailable) > 0 {
+				<details>
+					<summary>Unavailable inputs</summary>
+					<ul>
+						for _, path := range data.Unavailable {
+							<li><code>{ path }</code></li>
+						}
+					</ul>
+				</details>
+			}
+			<details>
+				<summary>Input snapshot</summary>
+				<pre><code>{ data.Snapshot }</code></pre>
+			</details>
+		}
+	</div>
+}
+
+templ GatekeepPreviewForm(guild string) {
+	<div class="gatekeep-preview">
+		<h4>Preview on a member</h4>
+		<p>Try the draft rules against a member of this server.</p>
+		<form method="POST" action={ templ.SafeURL("/guild/" + guild + "/settings/gatekeep/preview") }
+			hx-post={ "/guild/" + guild + "/settings/gatekeep/preview" }
+			hx-include="#gatekeep-conditional input[name='rules']" hx-target="#gatekeep-preview-result" hx-swap="outerHTML" hx-sync="this:replace">
+			<label for="gatekeep-preview-member">Discord member ID</label>
+			<input type="text" inputmode="numeric" pattern="[0-9]+" id="gatekeep-preview-member" name="preview_member" required/>
+			<button type="submit" class="outline">Preview draft</button>
+		</form>
+		@GatekeepPreview(GatekeepPreviewData{})
+	</div>
+}

@@ -1,52 +1,135 @@
 package partials
 
 import (
+	"strconv"
+
+	"github.com/NLLCommunity/heimdallr/model"
+	"github.com/NLLCommunity/heimdallr/gatekeep"
 	"github.com/NLLCommunity/heimdallr/web/templates/components"
 	"github.com/NLLCommunity/heimdallr/utils"
 )
 
 type GatekeepData struct {
-	GuildID               string
-	Enabled               bool
-	PendingRole           string
-	ApprovedRole          string
-	AddPendingRoleOnJoin  bool
-	ApprovedMessage       string
-	ApprovedMessageV2     bool
+	Master GatekeepMasterData
+	Manual GatekeepPanelData
+	Conditional GatekeepPanelData
+}
+
+type GatekeepMasterData struct {
+	GuildID string
+	System model.GatekeepSystem
+	SavedSystem model.GatekeepSystem
+	StoredSystem model.GatekeepSystem
+	SavedEnabled bool
+	Enabled bool
+	SaveSuccess bool
+	SaveError string
+}
+
+type GatekeepPanelData struct {
+	Rules []model.GatekeepRule
+	RuleIssues []gatekeep.RuleIssue
+	GuildID string
+	System model.GatekeepSystem
+	Revision uint64
+	PendingRole string
+	ApprovedRole string
+	AddPendingRoleOnJoin bool
+	ApprovedMessage string
+	ApprovedMessageV2 bool
 	ApprovedMessageV2Json string
-	Roles                 []components.RoleInfo
-	Placeholders          []utils.MessageTemplatePlaceholder
-	SaveSuccess           bool
-	SaveError             string
+	Roles []components.RoleInfo
+	Placeholders []utils.MessageTemplatePlaceholder
+	SaveSuccess bool
+	SaveError string
+}
+
+func (data GatekeepPanelData) field(name string) string {
+	if data.System == model.GatekeepConditional {
+		return "conditional_" + name
+	}
+	return name
 }
 
 templ SettingsGatekeep(data GatekeepData) {
-	<section id="gatekeep">
+	<section id="gatekeep" x-data="{ gatekeepPanel: 'manual' }">
 		<h3>Gatekeep</h3>
-		<form
-			method="POST"
-			action={ templ.SafeURL("/guild/" + data.GuildID + "/settings/gatekeep") }
-			hx-post={ "/guild/" + data.GuildID + "/settings/gatekeep" }
-			hx-target="#gatekeep"
-			hx-swap="outerHTML"
-			x-data="formTracker()" @input="checkDirty()" @change="checkDirty()"
-		>
+		@GatekeepMaster(data.Master)
+		<div class="gatekeep-tabs" role="group" aria-label="Gatekeep configurations">
+			<button type="button" class="outline secondary" aria-controls="gatekeep-manual" :aria-pressed="gatekeepPanel === 'manual'" @click="gatekeepPanel = 'manual'">Manual</button>
+			<button type="button" class="outline secondary" aria-controls="gatekeep-conditional" :aria-pressed="gatekeepPanel === 'conditional'" @click="gatekeepPanel = 'conditional'">Conditional</button>
+		</div>
+		<div x-show="gatekeepPanel === 'manual'">
+			@GatekeepPanel(data.Manual)
+		</div>
+		<div x-show="gatekeepPanel === 'conditional'" x-cloak>
+			@GatekeepPanel(data.Conditional)
+		</div>
+	</section>
+}
+
+templ GatekeepMaster(data GatekeepMasterData) {
+	<section id="gatekeep-master">
+		<form method="POST" action={ templ.SafeURL("/guild/" + data.GuildID + "/settings/gatekeep") }
+			hx-post={ "/guild/" + data.GuildID + "/settings/gatekeep" } hx-target="#gatekeep-master" hx-swap="outerHTML"
+			x-data="formTracker()" @input="checkDirty()" @change="checkDirty()">
 			if data.SaveSuccess {
 				@components.SaveSuccessMarker()
 			}
 			if data.SaveError != "" {
 				@components.AlertError(data.SaveError)
 			}
-			@components.ToggleField("enabled", "Enable gatekeep", "", data.Enabled)
-			@components.RoleSelect("pending_role", "Pending role", data.Roles, data.PendingRole)
-			@components.RoleSelect("approved_role", "Approved role", data.Roles, data.ApprovedRole)
-			@components.ToggleField("add_pending_role_on_join", "Auto-assign pending role on join", "", data.AddPendingRoleOnJoin)
-			<hr/>
-			<h4>Approved Message</h4>
-			@PlaceholderHelp(data.Placeholders)
-			@V2MessageToggle("approved_message", data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
+			<input type="hidden" name="operation" value="master"/>
+			<input type="hidden" name="previous_system" value={ string(data.StoredSystem) }/>
+			<input type="hidden" name="previous_enabled" value={ boolStr(data.SavedEnabled) }/>
+			@components.ToggleField("enabled", "Enable Gatekeep globally", "Controls Gatekeep on member joins.", data.Enabled)
+			<label for="gatekeep-system">Active system</label>
+			<select id="gatekeep-system" name="system" required>
+				if data.System == "" {
+					<option value="" selected>Choose a supported system</option>
+				}
+				<option value="manual" selected?={ data.System == model.GatekeepManual }>Manual</option>
+				<option value="conditional" selected?={ data.System == model.GatekeepConditional }>Conditional</option>
+			</select>
+			if data.SavedSystem != "" {
+				<p><small>Currently selected: { string(data.SavedSystem) }</small></p>
+			}
 			@components.SaveButton()
 		</form>
+	</section>
+}
+
+templ GatekeepPanel(data GatekeepPanelData) {
+	<section id={ "gatekeep-" + string(data.System) }>
+		<form method="POST" action={ templ.SafeURL("/guild/" + data.GuildID + "/settings/gatekeep") }
+			hx-post={ "/guild/" + data.GuildID + "/settings/gatekeep" } hx-target={ "#gatekeep-" + string(data.System) } hx-swap="outerHTML"
+			data-restore-from-server?={ data.System == model.GatekeepConditional }
+			x-data="formTracker()" @input="checkDirty()" @change="checkDirty()" @gatekeep-rules-change="checkDirty()">
+			if data.SaveSuccess {
+				@components.SaveSuccessMarker()
+			}
+			if data.SaveError != "" {
+				@components.AlertError(data.SaveError)
+			}
+			<input type="hidden" name="operation" value="configuration"/>
+			<input type="hidden" name="system" value={ string(data.System) }/>
+			<input type="hidden" name="revision" value={ strconv.FormatUint(data.Revision, 10) }/>
+			@components.RoleSelect(data.field("pending_role"), "Pending role", data.Roles, data.PendingRole)
+			@components.RoleSelect(data.field("approved_role"), "Approved role", data.Roles, data.ApprovedRole)
+			if data.System == model.GatekeepManual {
+				@components.ToggleField("add_pending_role_on_join", "Assign pending role on join", "", data.AddPendingRoleOnJoin)
+			}
+			<h4>Approval message</h4>
+			@PlaceholderHelp(data.Placeholders)
+			@V2MessageToggle(data.field("approved_message"), data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
+			if data.System == model.GatekeepConditional {
+				@GatekeepRules(data.Rules, data.RuleIssues)
+			}
+			@components.SaveButton()
+		</form>
+		if data.System == model.GatekeepConditional {
+			@GatekeepPreviewForm(data.GuildID)
+		}
 	</section>
 }
 

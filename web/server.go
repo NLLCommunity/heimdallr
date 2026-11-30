@@ -90,9 +90,12 @@ func StartServer(ctx context.Context, addr string, client *bot.Client) error {
 	mux.HandleFunc("POST /guild/{id}/settings/mod-channel", handleSaveModChannel(client))
 	mux.HandleFunc("POST /guild/{id}/settings/infractions", handleSaveInfractions(client))
 	mux.HandleFunc("POST /guild/{id}/settings/anti-spam", handleSaveAntiSpam(client))
+	mux.HandleFunc("POST /guild/{id}/settings/votekick", handleSaveVotekick(client))
 	mux.HandleFunc("POST /guild/{id}/settings/ban-footer", handleSaveBanFooter(client))
 	mux.HandleFunc("POST /guild/{id}/settings/modmail", handleSaveModmail(client))
 	mux.HandleFunc("POST /guild/{id}/settings/gatekeep", handleSaveGatekeep(client))
+	gatekeepPreviewLimiter := newKeyedRateLimiter(rate.Every(6*time.Second), 3)
+	mux.HandleFunc("POST /guild/{id}/settings/gatekeep/preview", handleGatekeepPreview(client, gatekeepPreviewLimiter))
 	mux.HandleFunc("POST /guild/{id}/settings/join-leave", handleSaveJoinLeave(client))
 	mux.HandleFunc("POST /guild/{id}/settings/birthday", handleSaveBirthday(client))
 	mux.HandleFunc("POST /guild/{id}/settings/posts", handleSavePosts(client))
@@ -193,6 +196,7 @@ func StartServer(ctx context.Context, addr string, client *bot.Client) error {
 				}
 				oauthLimiter.cleanup(rateLimiterTTL)
 				sandboxLimiter.cleanup(rateLimiterTTL)
+				gatekeepPreviewLimiter.cleanup(rateLimiterTTL)
 				postsLimiter.cleanup(rateLimiterTTL)
 			}
 		}

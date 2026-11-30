@@ -5,8 +5,8 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
-	"github.com/disgoorg/omit"
 
+	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/rave"
 	"github.com/NLLCommunity/heimdallr/utils"
 )
@@ -15,26 +15,15 @@ var ApproveSlash = rave.Slash("approve", "Approve a user into the server").
 	WithDefaultMemberPermissions(discord.PermissionKickMembers).
 	AddIntegrationTypes(discord.ApplicationIntegrationTypeGuildInstall).
 	AddContexts(discord.InteractionContextTypeGuild).
-	AddOptions(rave.OptionUser("user", "The user to approve").WithRequired(true)).
+	AddOptions(
+		rave.OptionUser("user", "The user to approve").WithRequired(true),
+		rave.OptionString("system", "Choose the review system when both pending roles match").
+			AddChoice("Manual", string(model.GatekeepManual)).
+			AddChoice("Conditional", string(model.GatekeepConditional)),
+	).
 	Handle(ApproveSlashCommandHandler)
 
-var ApproveSlashCommand = discord.SlashCommandCreate{
-	Name:                     "approve",
-	Description:              "Approve a user to join the server",
-	DefaultMemberPermissions: omit.NewPtr(discord.PermissionKickMembers),
-	IntegrationTypes:         []discord.ApplicationIntegrationType{discord.ApplicationIntegrationTypeGuildInstall},
-	Contexts: []discord.InteractionContextType{
-		discord.InteractionContextTypeGuild,
-	},
-
-	Options: []discord.ApplicationCommandOption{
-		discord.ApplicationCommandOptionUser{
-			Name:        "user",
-			Description: "The user to approve",
-			Required:    true,
-		},
-	},
-}
+var ApproveSlashCommand = ApproveSlash.Build().(discord.SlashCommandCreate)
 
 func ApproveSlashCommandHandler(e *handler.CommandEvent) error {
 	utils.LogInteractionContext("gatekeep", e, e.Ctx)
@@ -49,7 +38,6 @@ func ApproveSlashCommandHandler(e *handler.CommandEvent) error {
 		return nil
 	}
 
-	member := e.SlashCommandInteractionData().Member("user")
-
-	return approvedInnerHandler(e, guild, member)
+	data := e.SlashCommandInteractionData()
+	return approvedInnerHandler(e, guild, data.Member("user"), model.GatekeepSystem(data.String("system")))
 }

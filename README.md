@@ -4,6 +4,117 @@ Heimdallr is a light bot for doing moderation tasks. It has been developed for t
 
 It is developed in Go, and uses the Disgo library for Discord.
 
+## Gatekeep approval
+
+Moderators with **Kick Members** can use `/approve user:<member>` or the
+**Approve** user context action. A recorded review uses the roles and welcome
+message captured when the review began, even after switching systems. For
+members awaiting review from before the upgrade, Gatekeep identifies the
+system by the member's pending role. If both systems match, use the `system`
+option on `/approve` to choose the intended configuration.
+
+If the approved role cannot be added, the pending role stays in place. If
+adding approval succeeds but removing the pending role fails, retry approval
+to finish clearing the pending role. A welcome message is sent after the role
+changes complete. A missing channel or failed welcome leaves the approval in
+place.
+
+Gatekeep's global enable setting controls join automation. Manual Gatekeep
+can assign its pending role on join. Conditional Gatekeep with no enabled
+rules holds every new member for review. Conditional approval needs distinct
+pending and approved roles that the bot can manage. Missing roles, Discord
+permission failures, and unavailable rule inputs are recorded or logged for
+moderator follow-up.
+
+Conditional review reasons go to the configured moderator channel and appear
+in the approval response. A missing channel or failed notification leaves the
+review pending. Gatekeep records a send attempt before contacting Discord and
+avoids resending it on duplicate events, including after an interrupted send
+whose delivery is uncertain. Existing reviews keep their originating settings
+through policy edits, system switches, and restarts.
+
+`/prune-pending-members` lists members who still hold the pending role for
+that review and meet the joined-for-days cutoff. Confirmation checks their
+current membership and roles again. Members who have been approved, have
+rejoined, or whose membership cannot be verified are skipped. A confirmed
+prune or departure clears the current membership's review record.
+
+Rules use names such as `account_age`, `names`, and `server_tag` directly.
+For example, `account_age < duration("30d")` holds accounts under 30 days
+old. Durations accept days (`d`), weeks (`w`), and Go's shorter units. A day
+is 24 hours and a week is seven days. You can combine units as in
+`duration("1w2d12h")`. The dashboard lists the available inputs, rule
+syntax, and functions with examples.
+
+### Roll out or roll back Gatekeep
+
+On upgrade, the database keeps the existing manual settings and resolves an
+empty selector to Manual. To start conditional admission, configure both
+roles, save and preview the rules, then choose Conditional and enable
+Gatekeep globally. Switching to Manual affects new joins. Recorded reviews
+keep their original system and roles.
+
+Before deploying a previous binary, disable Gatekeep globally and resolve
+outstanding conditional reviews while the current version can still read
+their original role settings. Use `/approve` for recorded reviews or handle
+their roles explicitly. Select Manual and keep the additive schema. If joins
+must stay untouched after rollback, turn off manual **Assign pending role on
+join** too. The previous binary uses that flag independently of the global
+enable setting.
+
+## Timed votekick
+
+Votekick is off by default. A server administrator can find its settings
+under **Votekick** in the server dashboard or use the `/admin votekick`
+command. Heimdallr needs **Kick Members** and a role above the target's
+highest role.
+
+Both surfaces offer these options.
+
+| Option | Default | What it controls |
+| --- | --- | --- |
+| `newcomer-hours` | 24 | How long the target's newcomer window lasts. Members who have been in the server at least this long can start and vote. |
+| `newcomer-messages` | 0 | Messages before the target's window starts. Use 0 to start it on join. |
+| `vote-minutes` | 5 | The minimum time before a vote can result in a kick. |
+| `cutoff-minutes` | 15 | How long a vote can stay open while waiting for enough support. The cutoff must be at least the minimum voting time. |
+| `minimum-yes` | 5 | How many Yes ballots are required. At least two-thirds of all ballots must also be Yes. |
+| `auto-timeout` | Off | Time out an eligible target until the earliest kick time if the vote reaches the passage threshold early. |
+
+An established member can use `/votekick member:@member` to post a public
+vote. Members who meet the age requirement when the vote opens can each
+cast one Yes or No ballot. After the minimum voting time, a vote can pass
+as soon as it reaches the required support. It expires at the cutoff if it's
+still short. Before kicking, Heimdallr rechecks the target's membership,
+eligibility, and the guild settings. Bots, the server owner, and members with
+guild management or moderation permissions are protected. Open votes keep
+their settings and ballots through a restart.
+
+For example, with a threshold of 10 messages and a 24-hour window, a
+dormant member stays eligible until 24 hours after their tenth qualifying
+message. Heimdallr counts normal posts and replies it observes while the
+threshold is enabled. Counts begin with observed activity, reset on
+rejoin, and exclude bots, webhooks, and system messages. Heimdallr stores
+only the first message IDs needed for thresholds up to 100.
+
+Configure distinct pending and approved roles for the selected **Gatekeep**
+system. Heimdallr needs **Manage Roles** and both roles below its highest
+role. Set channel permissions so the pending role restricts access. A member
+removed by votekick receives the pending role on return and needs a moderator
+to run `/approve`. This review applies even with normal Gatekeep join
+automation off. Each hold uses the roles recorded when the kick was issued.
+Heimdallr retries failed role changes and checks outstanding holds when the
+guild comes back online after a restart.
+
+Enable early containment with `/admin votekick auto-timeout:true` and
+grant Heimdallr Discord's **Timeout Members** permission. Voting continues
+after the timeout starts, so later No votes can defeat the kick. Heimdallr
+preserves any active timeout and attempts at most one automatic timeout
+per membership. Discord expires the timeout at the earliest kick time.
+
+Set `/admin mod-channel channel:#moderators` to receive a notice when a
+vote opens and another with its final tally and outcome when it closes.
+Both notices link to the vote.
+
 ## Contributing
 
 As a [Go](https://golang.org) project, you'll need to have Go installed on your machine. You can download it from the [official website](https://golang.org/dl/).

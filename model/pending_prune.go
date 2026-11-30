@@ -12,37 +12,31 @@ import (
 )
 
 type MemberPendingPrune struct {
-	GuildID   snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
-	PruneID   uuid.UUID    `gorm:"primaryKey;autoIncrement:false"`
-	UserID    snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
-	Timestamp time.Time    `gorm:"autoCreateTime;index"`
-	Pruned    bool         `gorm:"default:false"`
+	GuildID      snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
+	PruneID      uuid.UUID    `gorm:"primaryKey;autoIncrement:false"`
+	UserID       snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
+	Timestamp    time.Time    `gorm:"autoCreateTime;index"`
+	Pruned       bool         `gorm:"default:false"`
+	JoinedAt     time.Time
+	System       GatekeepSystem
+	PendingRole  snowflake.ID
+	ApprovedRole snowflake.ID
 }
 
 func AddMembersToBePruned(pruneID uuid.UUID, members []discord.Member) error {
-	ctx := context.Background()
-	session := DB.Session(&gorm.Session{SkipDefaultTransaction: true})
-	err := session.Transaction(
-		func(tx *gorm.DB) error {
-			for _, member := range members {
-				err := gorm.G[MemberPendingPrune](tx).Create(
-					ctx, &MemberPendingPrune{
-						GuildID: member.GuildID,
-						PruneID: pruneID,
-						UserID:  member.User.ID,
-					},
-				)
+	candidates := make([]MemberPendingPrune, 0, len(members))
+	for _, member := range members {
+		candidates = append(candidates, MemberPendingPrune{GuildID: member.GuildID, PruneID: pruneID, UserID: member.User.ID})
+	}
+	return AddPruneCandidates(candidates)
+}
 
-				if err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-	)
-
-	if err != nil {
-		slog.Warn("failed to add members to prune list")
+func AddPruneCandidates(candidates []MemberPendingPrune) error {
+	if len(candidates) == 0 {
+		return nil
+	}
+	if err := DB.CreateInBatches(&candidates, 100).Error; err != nil {
+		slog.Warn("failed to add members to prune list", "error", err)
 		return err
 	}
 	return nil
@@ -115,4 +109,13 @@ func DeletePrunesBeforeTime(t time.Time) error {
 	ctx := context.Background()
 	_, err := gorm.G[MemberPendingPrune](DB).Where("timestamp < ?", t).Delete(ctx)
 	return err
+}
+
+// ClaimPruneCandidate marks the candidate for the leave listener before
+// Discord processes the kick. A repeated or canceled confirmation claims no row.
+func ClaimPruneCandidate(candidate MemberPendingPrune) (bool, error) {
+	result := DB.Model(&MemberPendingPrune{}).
+		Where("guild_id = ? AND prune_id = ? AND user_id = ? AND pruned <> 1", candidate.GuildID, candidate.PruneID, candidate.UserID).
+		Update("pruned", true)
+	return result.RowsAffected == 1, result.Error
 }

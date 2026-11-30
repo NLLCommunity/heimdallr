@@ -1,9 +1,10 @@
 package prune
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -11,9 +12,11 @@ import (
 	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/google/uuid"
 
+	"github.com/NLLCommunity/heimdallr/gatekeep"
 	ix "github.com/NLLCommunity/heimdallr/interactions"
 	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/rave"
@@ -75,9 +78,11 @@ func PruneConfirmHandler(e *handler.ComponentEvent) error {
 		return e.CreateMessage(ix.EphemeralMessageContent("An error occurred."))
 	}
 
-	_ = e.UpdateMessage(discord.NewMessageUpdate().WithComponents())
+	if err := e.UpdateMessage(discord.NewMessageUpdate().WithComponents()); err != nil {
+		return err
+	}
 
-	messages := kickMembers(e.Client(), guildID, pruneID)
+	messages := kickMembers(e.Ctx, e.Client(), guildID, pruneID)
 
 	err = removeKickedMembersAndNotify(e, guildID, pruneID, messages)
 
@@ -94,8 +99,12 @@ func removeKickedMembersAndNotify(e *handler.ComponentEvent, guildID snowflake.I
 	}
 
 	if len(members) == 0 {
-		_, err = e.CreateFollowupMessage(ix.EphemeralMessageContent("No members to prune. Original message is likely outdated."))
-		return err
+		for _, message := range utils.SplitStringToLengthByLine("No members were pruned.\n"+messages, 2000) {
+			if _, err := e.CreateFollowupMessage(ix.EphemeralMessageContent(message)); err != nil {
+				return err
+			}
+		}
+		return model.RemoveMembersByPruneID(pruneID, guildID)
 	}
 
 	settings, err := model.GetGuildSettings(guildID)
@@ -194,53 +203,71 @@ func removeKickedMembersAndNotify(e *handler.ComponentEvent, guildID snowflake.I
 	return
 }
 
-func kickMembers(client *bot.Client, guildID snowflake.ID, pruneID uuid.UUID) (messages string) {
-	guildSettings, err := model.GetGuildSettings(guildID)
-	if err != nil {
-		slog.Error("failed to get guild settings")
-		return "failed to kick members"
-	}
+type pruneStore interface {
+	gatekeep.ReviewReader
+	DeleteAdmission(snowflake.ID, snowflake.ID, time.Time) error
+}
+
+type pruneDiscord interface {
+	GetMember(snowflake.ID, snowflake.ID, ...rest.RequestOpt) (*discord.Member, error)
+	RemoveMember(snowflake.ID, snowflake.ID, ...rest.RequestOpt) error
+}
+
+func kickMembers(ctx context.Context, client *bot.Client, guildID snowflake.ID, pruneID uuid.UUID) string {
 	members, err := model.GetMembersToPrune(pruneID, guildID)
 	if err != nil {
-		slog.Warn(
-			"failed to get members to prune.",
-			"guild_id", guildID,
-			"prune_id", pruneID,
-			"err", err,
-		)
+		slog.Warn("failed to get members to prune", "guild_id", guildID, "prune_id", pruneID, "error", err)
+		return "Could not read the pending prune list."
 	}
-
-	for _, member := range members {
-		err := model.SetMemberPruned(guildID, pruneID, member.UserID, true)
+	store := model.GatekeepStore{DB: model.DB}
+	var messages strings.Builder
+	for _, candidate := range members {
+		kicked, err := kickCandidate(ctx, client.Rest, store, candidate)
 		if err != nil {
-			messages += fmt.Sprintf("Failed to kick %s", getUsernameOrID(client, guildID, member.UserID))
-			slog.Warn(
-				"failed to set user to pruned",
-				"guild_id", guildID,
-				"user_id", member.UserID,
-			)
-			continue
-		}
-
-		discordMember, err := client.Rest.GetMember(guildID, member.UserID)
-		if err == nil && !slices.Contains(discordMember.RoleIDs, guildSettings.GatekeepPendingRole) {
-			_ = model.SetMemberPruned(guildID, pruneID, member.UserID, false)
-			continue // member no longer has the pending role, skip to next.
-		}
-
-		err = client.Rest.RemoveMember(guildID, member.UserID)
-		if err != nil {
-			_ = model.SetMemberPruned(guildID, pruneID, member.UserID, false)
-			slog.Warn(
-				"failed to prune/kick member",
-				"guild_id", guildID,
-				"user_id", member.UserID,
-			)
-			messages += fmt.Sprintf("Failed to kick %s", getUsernameOrID(client, guildID, member.UserID))
+			slog.Warn("prune processing failed", "guild_id", guildID, "user_id", candidate.UserID, "kicked", kicked, "error", err)
+			if kicked {
+				fmt.Fprintf(&messages, "Removed member %s but could not clear the Gatekeep record.\n", candidate.UserID)
+			} else {
+				fmt.Fprintf(&messages, "Could not verify or remove member %s.\n", candidate.UserID)
+			}
+		} else if !kicked {
+			fmt.Fprintf(&messages, "Skipped member %s because the prepared review no longer applies.\n", candidate.UserID)
 		}
 	}
+	return messages.String()
+}
 
-	return messages
+func kickCandidate(ctx context.Context, discordAPI pruneDiscord, store pruneStore, candidate model.MemberPendingPrune) (kicked bool, err error) {
+	err = gatekeep.Coordinate(candidate.GuildID, candidate.UserID, func() error {
+		if candidate.JoinedAt.IsZero() || candidate.System == "" {
+			return nil
+		}
+		current, err := discordAPI.GetMember(candidate.GuildID, candidate.UserID, rest.WithCtx(ctx))
+		if err != nil {
+			return fmt.Errorf("verify membership: %w", err)
+		}
+		if current == nil || current.User.ID != candidate.UserID || (current.GuildID != 0 && current.GuildID != candidate.GuildID) ||
+			current.JoinedAt == nil || !current.JoinedAt.Equal(candidate.JoinedAt) {
+			return nil
+		}
+		review, err := gatekeep.PendingReviewFor(store, candidate.GuildID, *current)
+		if err != nil {
+			return err
+		}
+		if review.System != candidate.System || review.PendingRole != candidate.PendingRole || review.ApprovedRole != candidate.ApprovedRole {
+			return nil
+		}
+		claimed, err := model.ClaimPruneCandidate(candidate)
+		if err != nil || !claimed {
+			return err
+		}
+		if err := discordAPI.RemoveMember(candidate.GuildID, candidate.UserID, rest.WithCtx(ctx)); err != nil {
+			return errors.Join(err, model.SetMemberPruned(candidate.GuildID, candidate.PruneID, candidate.UserID, false))
+		}
+		kicked = true
+		return store.DeleteAdmission(candidate.GuildID, candidate.UserID, candidate.JoinedAt)
+	})
+	return kicked, err
 }
 
 func PruneCancelHandler(e *handler.ComponentEvent) error {
@@ -284,26 +311,10 @@ func PruneHandler(e *handler.CommandEvent) error {
 	}
 	days := e.SlashCommandInteractionData().Int("days")
 
-	guildSettings, err := model.GetGuildSettings(*e.GuildID())
-	if err != nil {
-		_ = e.CreateMessage(
-			ix.EphemeralMessageContent(
-				"Failed to prune members: could not get guild settings.",
-			),
-		)
+	if err := e.DeferCreateMessage(true); err != nil {
 		return err
 	}
-
-	if guildSettings.GatekeepPendingRole == 0 {
-		return e.CreateMessage(
-			ix.EphemeralMessageContent(
-				"Failed to prune members: no pending role set. This command will only prune pending members.",
-			),
-		)
-	}
-
-	_ = e.DeferCreateMessage(true)
-	prunableMembers, err := getPrunableMembers(e, days, guildSettings)
+	prunableMembers, err := getPrunableMembers(e, days)
 	if err != nil {
 		_, err = e.CreateFollowupMessage(
 			ix.EphemeralMessageContent(
@@ -313,6 +324,10 @@ func PruneHandler(e *handler.CommandEvent) error {
 		return err
 	}
 
+	if len(prunableMembers) == 0 {
+		_, err := e.CreateFollowupMessage(ix.EphemeralMessageContent("No pending members meet the prune criteria."))
+		return err
+	}
 	pruneID := uuid.New()
 	messages, err := preparePruneMembers(pruneID, prunableMembers)
 	if err != nil {
@@ -330,15 +345,27 @@ func PruneHandler(e *handler.CommandEvent) error {
 	return nil
 }
 
-func preparePruneMembers(pruneID uuid.UUID, members []discord.Member) (
-	[]discord.MessageCreate, error,
-) {
-	err := model.AddMembersToBePruned(pruneID, members)
+type pruneCandidate struct {
+	member   discord.Member
+	snapshot model.MemberPendingPrune
+}
+
+func preparePruneMembers(pruneID uuid.UUID, candidates []pruneCandidate) ([]discord.MessageCreate, error) {
+	members := make([]discord.Member, 0, len(candidates))
+	rows := make([]model.MemberPendingPrune, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate.snapshot.PruneID = pruneID
+		rows = append(rows, candidate.snapshot)
+		members = append(members, candidate.member)
+	}
+	messages, err := buildPruneConfirmMessages(pruneID, members)
 	if err != nil {
 		return nil, err
 	}
-
-	return buildPruneConfirmMessages(pruneID, members)
+	if err := model.AddPruneCandidates(rows); err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
 // buildPruneConfirmMessages builds the confirmation messages for a prune. The
@@ -376,33 +403,38 @@ func buildPruneConfirmMessages(pruneID uuid.UUID, members []discord.Member) ([]d
 	return append(messages, prompt), nil
 }
 
-func getPrunableMembers(
-	e *handler.CommandEvent, days int, guildSettings *model.GuildSettings,
-) (members []discord.Member, err error) {
-	maxTimeDiff := time.Duration(days) * time.Hour * 24
-
-	for member := range utils.GetMembersIter(e.Client().Rest, *e.GuildID()) {
-		if member.Error != nil {
-			return nil, member.Error
+func getPrunableMembers(e *handler.CommandEvent, days int) ([]pruneCandidate, error) {
+	guild := *e.GuildID()
+	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	store := model.GatekeepStore{DB: model.DB}
+	var candidates []pruneCandidate
+	for result := range utils.GetMembersIter(e.Client().Rest, guild) {
+		if result.Error != nil {
+			return nil, result.Error
 		}
-		member := member.Value
-
-		if !utils.HasRole(member, guildSettings.GatekeepPendingRole) {
-			continue
+		candidate, ok, err := makePruneCandidate(store, guild, result.Value, cutoff)
+		if err != nil {
+			return nil, err
 		}
-
-		if utils.HasRole(member, guildSettings.GatekeepApprovedRole) {
-			continue
+		if ok {
+			candidates = append(candidates, candidate)
 		}
-
-		if time.Since(utils.RefDefault(member.JoinedAt, time.Now())) < maxTimeDiff {
-			continue
-		}
-
-		members = append(members, member)
 	}
+	return candidates, nil
+}
 
-	return
+func makePruneCandidate(store gatekeep.ReviewReader, guild snowflake.ID, member discord.Member, cutoff time.Time) (pruneCandidate, bool, error) {
+	if member.JoinedAt == nil || member.JoinedAt.IsZero() || member.JoinedAt.After(cutoff) {
+		return pruneCandidate{}, false, nil
+	}
+	review, err := gatekeep.PendingReviewFor(store, guild, member)
+	if err != nil || review.System == "" {
+		return pruneCandidate{}, false, err
+	}
+	return pruneCandidate{member: member, snapshot: model.MemberPendingPrune{
+		GuildID: guild, UserID: member.User.ID, JoinedAt: member.JoinedAt.UTC(),
+		System: review.System, PendingRole: review.PendingRole, ApprovedRole: review.ApprovedRole,
+	}}, true, nil
 }
 
 func getUsernameOrID(c *bot.Client, guildID, userID snowflake.ID) string {

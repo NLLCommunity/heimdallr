@@ -37,6 +37,7 @@ var userMessages = ttlcache.New[string, userMessagesInfo](
 
 func RemoveExpiredMessagesInTTLCache() {
 	userMessages.DeleteExpired()
+	votekickActivityThrough.DeleteExpired()
 }
 
 type userMessagesInfo struct {
@@ -50,12 +51,15 @@ type messageDetails struct {
 	MessageID snowflake.ID
 }
 
-func OnAntispamMessageCreate(e *events.GuildMessageCreate) {
+func OnModerationMessageCreate(e *events.GuildMessageCreate) {
 	uHash := fmt.Sprintf("%d:%d", e.GuildID, e.Message.Author.ID)
 	guildSettings, err := model.GetGuildSettings(e.GuildID)
 	if err != nil {
 		slog.Warn("Failed to get guild settings.", "err", err, "guild_id", e.GuildID)
 		return
+	}
+	if guildSettings.VotekickActivityMessages > 0 {
+		trackVotekickActivity(e)
 	}
 
 	cooldown := time.Duration(guildSettings.AntiSpamCooldownSeconds) * time.Second

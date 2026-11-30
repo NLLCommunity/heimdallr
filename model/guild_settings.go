@@ -22,12 +22,22 @@ type GuildSettings struct {
 	NotifyWarnSeverityThreshold float64 `gorm:"default:1.0"`
 
 	GatekeepEnabled               bool
+	GatekeepSystem                GatekeepSystem `gorm:"not null;default:''"`
+	GatekeepManualRevision        uint64         `gorm:"not null;default:0"`
 	GatekeepPendingRole           snowflake.ID
 	GatekeepApprovedRole          snowflake.ID
 	GatekeepAddPendingRoleOnJoin  bool
 	GatekeepApprovedMessage       string
 	GatekeepApprovedMessageV2     bool
 	GatekeepApprovedMessageV2Json string
+
+	VotekickEnabled          bool `gorm:"not null;default:false"`
+	VotekickNewcomerHours    int  `gorm:"not null;default:24"`
+	VotekickActivityMessages int  `gorm:"not null;default:0"`
+	VotekickDurationMinutes  int  `gorm:"not null;default:5"`
+	VotekickCutoffMinutes    int  `gorm:"not null;default:0"`
+	VotekickMinimumYes       int  `gorm:"not null;default:5"`
+	VotekickAutoTimeout      bool `gorm:"not null;default:false"`
 
 	JoinMessageEnabled  bool
 	JoinMessage         string

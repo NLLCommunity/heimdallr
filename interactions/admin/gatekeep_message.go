@@ -1,130 +1,168 @@
 package admin
 
 import (
+	"errors"
+	"fmt"
+	"strconv"
+
 	"github.com/cbroglie/mustache"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/NLLCommunity/heimdallr/gatekeep"
 	"github.com/NLLCommunity/heimdallr/interactions"
 	"github.com/NLLCommunity/heimdallr/model"
+	"github.com/NLLCommunity/heimdallr/rave"
 	"github.com/NLLCommunity/heimdallr/utils"
+)
+
+type gatekeepMessageTarget struct {
+	System model.GatekeepSystem `rave:"system"`
+}
+
+type gatekeepModalTarget struct {
+	System   model.GatekeepSystem `rave:"system"`
+	Revision uint64               `rave:"revision"`
+}
+
+var (
+	adminTargetGatekeepMessageButtonRoute = rave.ComponentOf[gatekeepMessageTarget]("/admin/gatekeep-message/button/{system}").Handle(AdminGatekeepMessageButtonHandler)
+	adminTargetGatekeepMessageModalRoute  = rave.ModalOf[gatekeepModalTarget]("/admin/gatekeep-message/modal/{system}/{revision}").Handle(AdminGatekeepMessageModalHandler)
 )
 
 func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 	utils.LogInteraction("admin", e)
-
-	guild, isGuild := e.Guild()
-	if !isGuild {
+	if e.GuildID() == nil {
 		return interactions.ErrEventNoGuildID
 	}
-
+	guild := *e.GuildID()
 	data := e.SlashCommandInteractionData()
-	resetOption, hasReset := data.OptString("reset")
-
-	settings, err := model.GetGuildSettings(guild.ID)
+	target, err := model.ResolveGatekeepSystem(model.GatekeepSystem(data.String("system")))
+	if err != nil {
+		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	store := model.GatekeepStore{DB: model.DB}
+	config, _, err := store.Config(guild, target)
 	if err != nil {
 		return err
 	}
+	settings, err := store.Settings(guild)
+	if err != nil {
+		return err
+	}
+	selected, err := model.ResolveGatekeepSystem(settings.GatekeepSystem)
+	if err != nil {
+		selected = "invalid selection"
+	}
+	status := fmt.Sprintf("Editing **%s**. Active system is **%s**.", target, selected)
 
-	if hasReset && resetOption == "reset" {
-		settings.GatekeepApprovedMessage = "Welcome to the server, {{User.Mention}}!"
-		settings.GatekeepApprovedMessageV2 = false
-		settings.GatekeepApprovedMessageV2Json = ""
-		err = model.SetGuildSettings(settings)
-		if err != nil {
-			return err
+	if data.String("reset") == "reset" {
+		if err := saveGatekeepMessage(store, guild, target, config.Revision, "Welcome to the server, {{User.Mention}}!"); err != nil {
+			return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
 		}
-		logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
-			"approved_message_v2": settings.GatekeepApprovedMessageV2,
-		})
-		return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message has been reset."))
+		logGatekeepMessageUpdate(store, guild, target, e.User())
+		return e.CreateMessage(interactions.EphemeralMessageContent(status + " The approval message was reset."))
 	}
-
-	if settings.GatekeepApprovedMessageV2 {
-		return e.CreateMessage(
-			interactions.EphemeralMessageContent(
-				"The gatekeep approved message is currently using **Components V2** mode, which can only be edited from the web dashboard.\n\nUse the `reset` option to switch back to plain text mode.",
-			),
-		)
+	if config.ApprovedMessageV2 {
+		return e.CreateMessage(interactions.EphemeralMessageContent(status + " The approval message uses **Components V2**. Edit it in the dashboard or use `reset` to return to plain text."))
 	}
-
-	embed := discord.NewEmbed().
-		WithTitle("Gatekeep approved message").
-		WithDescription(settings.GatekeepApprovedMessage)
-
-	templateInfoEmbed := discord.NewEmbed().
-		WithTitle("Placeholder values").
-		WithDescription(utils.MessageTemplateInfo())
-
-	return e.CreateMessage(
-		interactions.EphemeralMessageContent("").
-			WithEmbeds(embed, templateInfoEmbed).
-			AddActionRow(discord.NewPrimaryButton("Edit message", adminGatekeepMessageButtonRoute.StaticCustomID())),
-	)
+	button, err := adminTargetGatekeepMessageButtonRoute.CustomID(gatekeepMessageTarget{System: target})
+	if err != nil {
+		return err
+	}
+	return e.CreateMessage(interactions.EphemeralMessageContent(status).
+		WithEmbeds(
+			discord.NewEmbed().WithTitle("Gatekeep approval message").WithDescription(config.ApprovedMessage),
+			discord.NewEmbed().WithTitle("Placeholder values").WithDescription(utils.MessageTemplateInfo()),
+		).
+		AddActionRow(discord.NewPrimaryButton("Edit message", button)))
 }
 
 func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 	utils.LogInteraction("admin", e)
-
-	guild, isGuild := e.Guild()
-	if !isGuild {
+	if e.GuildID() == nil {
 		return interactions.ErrEventNoGuildID
 	}
-
-	settings, err := model.GetGuildSettings(guild.ID)
+	if !canEditGatekeepMessage(e.Member()) {
+		return e.CreateMessage(interactions.EphemeralMessageContent("You need Administrator permission to edit Gatekeep settings."))
+	}
+	target, err := model.ResolveGatekeepSystem(model.GatekeepSystem(e.Vars["system"]))
+	if err != nil {
+		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	store := model.GatekeepStore{DB: model.DB}
+	config, _, err := store.Config(*e.GuildID(), target)
 	if err != nil {
 		return err
 	}
-
-	if settings.GatekeepApprovedMessageV2 {
-		return e.CreateMessage(
-			interactions.EphemeralMessageContent(
-				"This message uses Components V2 and can only be edited from the web dashboard.",
-			),
-		)
+	if config.ApprovedMessageV2 {
+		return e.CreateMessage(interactions.EphemeralMessageContent("This message uses Components V2. Edit it in the dashboard."))
 	}
-
-	return e.Modal(
-		messageModal(
-			adminGatekeepMessageModalRoute.StaticCustomID(),
-			"Gatekeep approved message",
-			settings.GatekeepApprovedMessage,
-		),
-	)
+	modalID, err := adminTargetGatekeepMessageModalRoute.CustomID(gatekeepModalTarget{System: target, Revision: config.Revision})
+	if err != nil {
+		return err
+	}
+	return e.Modal(messageModal(modalID, fmt.Sprintf("%s Gatekeep approval message", target), config.ApprovedMessage))
 }
 
 func AdminGatekeepMessageModalHandler(e *handler.ModalEvent) error {
 	utils.LogInteraction("admin", e)
-
-	guild, inGuild := e.Guild()
-	if !inGuild {
-		return nil
+	if e.GuildID() == nil {
+		return interactions.ErrEventNoGuildID
 	}
-	message := e.Data.Text("message")
+	if !canEditGatekeepMessage(e.Member()) {
+		return e.CreateMessage(interactions.EphemeralMessageContent("You need Administrator permission to edit Gatekeep settings."))
+	}
+	target, revision, err := parseGatekeepModalTarget(e.Vars)
+	if err != nil {
+		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	store := model.GatekeepStore{DB: model.DB}
+	if err := saveGatekeepMessage(store, *e.GuildID(), target, revision, e.Data.Text("message")); err != nil {
+		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	logGatekeepMessageUpdate(store, *e.GuildID(), target, e.User())
+	return e.CreateMessage(interactions.EphemeralMessageContentf("The **%s** Gatekeep approval message was updated.", target))
+}
 
-	settings, err := model.GetGuildSettings(guild.ID)
+func canEditGatekeepMessage(member *discord.ResolvedMember) bool {
+	return member != nil && member.Permissions.Has(discord.PermissionAdministrator)
+}
+
+func parseGatekeepModalTarget(vars map[string]string) (model.GatekeepSystem, uint64, error) {
+	target, err := model.ResolveGatekeepSystem(model.GatekeepSystem(vars["system"]))
+	if err != nil {
+		return "", 0, err
+	}
+	revision, err := strconv.ParseUint(vars["revision"], 10, 64)
+	if err != nil {
+		return target, 0, model.ErrGatekeepStale
+	}
+	return target, revision, nil
+}
+
+func saveGatekeepMessage(store model.GatekeepStore, guild snowflake.ID, target model.GatekeepSystem, revision uint64, message string) error {
+	config, _, err := store.Config(guild, target)
 	if err != nil {
 		return err
 	}
-
-	_, err = mustache.RenderRaw(message, true, utils.MessageTemplateData{})
-	if err != nil {
-		return e.CreateMessage(
-			interactions.EphemeralMessageContent("The message contains data that is invalid; this may be caused by invalid placeholders."),
-		)
+	if config.Revision != revision {
+		return model.ErrGatekeepStale
 	}
-
-	settings.GatekeepApprovedMessage = message
-	settings.GatekeepApprovedMessageV2 = false
-	settings.GatekeepApprovedMessageV2Json = ""
-
-	err = model.SetGuildSettings(settings)
-	if err != nil {
-		return err
+	if _, err := mustache.RenderRaw(message, true, utils.MessageTemplateData{}); err != nil {
+		return errors.New("the message contains invalid template syntax or placeholders")
 	}
-	logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
-		"approved_message_v2": settings.GatekeepApprovedMessageV2,
-	})
+	config.ApprovedMessage = message
+	config.ApprovedMessageV2 = false
+	config.ApprovedMessageV2JSON = ""
+	return gatekeep.SaveConfiguration(store, guild, target, config, nil)
+}
 
-	return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message updated."))
+func logGatekeepMessageUpdate(store model.GatekeepStore, guild snowflake.ID, target model.GatekeepSystem, actor discord.User) {
+	_, rules, _ := store.Config(guild, target)
+	fields := gatekeep.SettingsAuditFields(target, rules)
+	fields["operation"] = "message"
+	fields["approved_message_v2"] = false
+	logSettingsCommandUpdate(guild, actor, "gatekeep", fields)
 }

@@ -1,0 +1,99 @@
+package partials
+
+import (
+	"encoding/json"
+	"strconv"
+
+	"github.com/NLLCommunity/heimdallr/gatekeep"
+	"github.com/NLLCommunity/heimdallr/model"
+)
+
+func gatekeepJSON(value any) string {
+	data, _ := json.Marshal(value)
+	return string(data)
+}
+
+templ GatekeepRules(rules []model.GatekeepRule, issues []gatekeep.RuleIssue) {
+	<div class="gatekeep-rules" x-data="gatekeepRules()" data-rules={ gatekeepJSON(rules) }
+		data-issues={ gatekeepJSON(issues) } data-examples={ gatekeepJSON(gatekeep.ExampleRules()) } data-limit={ strconv.Itoa(gatekeep.MaxRules) }>
+		<h4>Review rules</h4>
+		<p>Each matching rule sends the member to review. With no enabled rules, every join needs review.</p>
+		<details>
+			<summary>Input fields and expression help</summary>
+			<p>{ gatekeep.InputAvailabilityHelp }</p>
+			<p>{ gatekeep.InputSourcesHelp }</p>
+			<p>{ gatekeep.RuleLimitsHelp() }</p>
+			<div class="gatekeep-field-reference">
+				<table>
+					<thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+					<tbody>
+						for _, field := range gatekeep.InputFields() {
+							<tr>
+									<td><code>{ field.Path }</code></td>
+									<td>
+										{ field.Type }
+										if field.Nullable {
+											<small> (nullable)</small>
+										}
+									</td>
+									<td>{ field.Description }</td>
+								</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			<details>
+				<summary>Rule syntax</summary>
+				@GatekeepRuleHelpTable("Syntax", gatekeep.RuleSyntaxHelp())
+			</details>
+			<details>
+				<summary>Available functions</summary>
+				@GatekeepRuleHelpTable("Function", gatekeep.RuleFunctionHelp())
+			</details>
+			<template x-for="example in examples" :key="example.name">
+				<div class="gatekeep-example">
+					<code x-text="example.expression"></code>
+					<button type="button" class="outline secondary" x-text="'Add ' + example.name" @click="add(example)" :disabled="rules.length >= limit"></button>
+				</div>
+			</template>
+		</details>
+		<input type="hidden" name="rules" :value="serialize()" value={ gatekeepJSON(rules) }/>
+		<ol class="gatekeep-rule-list">
+			<template x-for="(rule, index) in rules" :key="rule.key">
+				<li class="gatekeep-rule">
+					<label :for="'gatekeep-name-' + rule.key">Rule name</label>
+					<input type="text" :id="'gatekeep-name-' + rule.key" x-model="rule.name"/>
+					<label><input type="checkbox" x-model="rule.enabled"/> Enabled</label>
+					<label :for="'gatekeep-expr-' + rule.key">Expr predicate</label>
+					<textarea rows="2" spellcheck="false" :id="'gatekeep-expr-' + rule.key" x-model="rule.expression"></textarea>
+					<template x-for="issue in rule.issues" :key="issue.Message">
+						<p role="alert" class="alert alert-error" x-text="(issue.Line ? issue.Line + ':' + issue.Column + ' ' : '') + issue.Message"></p>
+					</template>
+					<div class="gatekeep-rule-actions">
+						<button type="button" class="outline secondary" @click="move(index, -1)" :disabled="index === 0">Move up</button>
+						<button type="button" class="outline secondary" @click="move(index, 1)" :disabled="index === rules.length - 1">Move down</button>
+						<button type="button" class="outline secondary" @click="rules.splice(index, 1)">Remove</button>
+					</div>
+				</li>
+			</template>
+		</ol>
+		<button type="button" class="outline" @click="add()" :disabled="rules.length >= limit">Add rule</button>
+	</div>
+}
+
+templ GatekeepRuleHelpTable(heading string, examples []gatekeep.RuleHelpExample) {
+	<div class="gatekeep-field-reference">
+		<table>
+			<thead><tr><th>{ heading }</th><th>Meaning</th><th>Example</th></tr></thead>
+			<tbody>
+				for _, help := range examples {
+					<tr>
+						<th scope="row">{ help.Label }</th>
+						<td>{ help.Description }</td>
+						<td><code>{ help.Example }</code></td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}

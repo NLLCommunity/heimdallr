@@ -15,6 +15,8 @@ var Interactions = rave.Bundle(
 	adminShowAllRoute,
 	adminGatekeepMessageButtonRoute,
 	adminGatekeepMessageModalRoute,
+	adminTargetGatekeepMessageButtonRoute,
+	adminTargetGatekeepMessageModalRoute,
 	adminJoinMessageButtonRoute,
 	adminJoinMessageModalRoute,
 	adminLeaveMessageButtonRoute,
@@ -74,7 +76,9 @@ var Admin = rave.Slash("admin", "admin commands").
 
 		rave.SubCommand("gatekeep", "View or set gatekeep-related settings").
 			AddOptions(
-				rave.OptionBool("enabled", "Whether to enable the gatekeep system"),
+				rave.OptionBool("enabled", "Enable or disable Gatekeep globally"),
+				gatekeepSystemOption("system", "The system to edit (defaults to manual)"),
+				gatekeepSystemOption("select", "Select the active Gatekeep system"),
 				rave.OptionRole("pending-role", "The role to give to users pending approval"),
 				rave.OptionRole("approved-role", "The role to give to approved users"),
 				rave.OptionBool("use-pending-role", "Whether to give the pending role to users when they join"),
@@ -88,9 +92,26 @@ var Admin = rave.Slash("admin", "admin commands").
 
 		rave.SubCommand("gatekeep-message", "View or set the gatekeep message").
 			AddOptions(
+				gatekeepSystemOption("system", "The system to edit (defaults to manual)"),
 				rave.OptionString("reset", "Reset the gatekeep message to its default value").
 					AddChoice("Reset", "reset"),
 			).Handle(AdminGatekeepMessageHandler),
+
+		rave.SubCommand("votekick", "View or set timed votekick settings").
+			AddOptions(
+				rave.OptionBool("enabled", "Allow established members to start and vote in votekicks"),
+				rave.OptionBool("auto-timeout", "Time out eligible targets until the earliest kick time if the vote passes early"),
+				rave.OptionInt("newcomer-hours", "Hours during which a member can be targeted after their newcomer window starts").
+					WithMinValue(model.MinVotekickNewcomerHours).WithMaxValue(model.MaxVotekickNewcomerHours),
+				rave.OptionInt("newcomer-messages", "Messages before the newcomer window starts (0 starts it on join)").
+					WithMinValue(0).WithMaxValue(model.MaxVotekickActivityMessages),
+				rave.OptionInt("vote-minutes", "Minimum voting time in minutes before a kick").
+					WithMinValue(model.MinVotekickDurationMinutes).WithMaxValue(model.MaxVotekickDurationMinutes),
+				rave.OptionInt("cutoff-minutes", "Maximum time in minutes for a vote to reach its threshold").
+					WithMinValue(model.MinVotekickDurationMinutes).WithMaxValue(model.MaxVotekickDurationMinutes),
+				rave.OptionInt("minimum-yes", "Minimum Yes votes required in addition to two-thirds support").
+					WithMinValue(model.MinVotekickMinimumYes).WithMaxValue(model.MaxVotekickMinimumYes),
+			).Handle(AdminVotekickHandler),
 
 		rave.SubCommand("join-leave", "View or set join/leave-related settings").
 			AddOptions(
@@ -222,6 +243,7 @@ func AdminInfoHandler(e *handler.CommandEvent) error {
 		sectionEmbed("Moderator channel", modChannelInfo(settings)),
 		sectionEmbed("Infractions", infractionInfo(settings)),
 		sectionEmbed("Gatekeep", gatekeepInfo(settings)),
+		sectionEmbed("Votekick", votekickInfo(settings)),
 		sectionEmbed("Join/Leave", joinLeaveInfo(settings)),
 		sectionEmbed("Birthday", birthdayInfo(settings)),
 		sectionEmbed("Anti-spam", antiSpamInfo(settings)),

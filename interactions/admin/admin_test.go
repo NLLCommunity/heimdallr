@@ -35,7 +35,7 @@ func TestRegisterInstallsAdminComponentAndModalRoutes(t *testing.T) {
 	}
 }
 
-func TestGatekeepMessageCommandExposesOnlyResetAndRetainsModalWorkflow(t *testing.T) {
+func TestGatekeepMessageCommandTargetsSystemAndRetainsModalWorkflow(t *testing.T) {
 	command := Admin.Build().(discord.SlashCommandCreate)
 
 	var gatekeepMessage discord.ApplicationCommandOptionSubCommand
@@ -49,13 +49,16 @@ func TestGatekeepMessageCommandExposesOnlyResetAndRetainsModalWorkflow(t *testin
 		}
 	}
 	require.True(t, found)
-	require.Len(t, gatekeepMessage.Options, 1)
-	require.Equal(t, "reset", gatekeepMessage.Options[0].OptionName())
+	require.Len(t, gatekeepMessage.Options, 2)
+	require.Equal(t, "system", gatekeepMessage.Options[0].OptionName())
+	require.Equal(t, "reset", gatekeepMessage.Options[1].OptionName())
 
 	router := handler.New()
 	Interactions(router)
 	require.True(t, router.Match("/admin/gatekeep-message/button", discord.InteractionTypeComponent, int(discord.ComponentTypeButton)))
 	require.True(t, router.Match("/admin/gatekeep-message/modal", discord.InteractionTypeModalSubmit, 0))
+	require.True(t, router.Match("/admin/gatekeep-message/button/conditional", discord.InteractionTypeComponent, int(discord.ComponentTypeButton)))
+	require.True(t, router.Match("/admin/gatekeep-message/modal/manual/12", discord.InteractionTypeModalSubmit, 0))
 }
 
 func TestMessageModalContainsOnlyItsLabel(t *testing.T) {

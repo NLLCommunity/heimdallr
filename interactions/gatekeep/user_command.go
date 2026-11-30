@@ -31,5 +31,5 @@ func ApproveUserCommandHandler(e *handler.CommandEvent) error {
 
 	member := e.UserCommandInteractionData().TargetMember()
 
-	return approvedInnerHandler(e, guild, member)
+	return approvedInnerHandler(e, guild, member, "")
 }

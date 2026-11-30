@@ -310,3 +310,51 @@ discord-message-editor {
   color: var(--pico-muted-color);
   margin-top: 0.15em;
 }
+
+.gatekeep-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.gatekeep-tabs button[aria-pressed="true"] {
+  color: var(--pico-primary-inverse);
+  background: var(--pico-primary);
+  border-color: var(--pico-primary);
+}
+
+.gatekeep-rule-list {
+  padding-inline-start: 1.5rem;
+}
+
+.gatekeep-rule {
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.gatekeep-rule textarea {
+  font-family: var(--pico-font-family-monospace);
+}
+
+.gatekeep-rule-actions,
+.gatekeep-example {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gatekeep-example {
+  margin-block: 0.75rem;
+}
+
+.gatekeep-field-reference {
+  overflow-x: auto;
+}
+
+.gatekeep-preview {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--pico-muted-border-color);
+  padding-top: 1rem;
+}

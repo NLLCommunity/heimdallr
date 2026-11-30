@@ -1,0 +1,49 @@
+package partials
+
+import (
+	"github.com/NLLCommunity/heimdallr/model"
+	"github.com/NLLCommunity/heimdallr/web/templates/components"
+)
+
+type VotekickData struct {
+	GuildID     string
+	Settings    *model.GuildSettings
+	SaveSuccess bool
+	SaveError   string
+}
+
+templ SettingsVotekick(data VotekickData) {
+	<section id="votekick">
+		<h3>Votekick</h3>
+		<p>Established members can vote on removing a member who is still in their newcomer window.</p>
+		<form
+			method="POST"
+			action={ templ.SafeURL("/guild/" + data.GuildID + "/settings/votekick") }
+			hx-post={ "/guild/" + data.GuildID + "/settings/votekick" }
+			hx-target="#votekick"
+			hx-swap="outerHTML"
+			x-data="formTracker()"
+			@input="checkDirty()"
+			@change="checkDirty()"
+		>
+			if data.SaveSuccess {
+				@components.SaveSuccessMarker()
+			}
+			if data.SaveError != "" {
+				@components.AlertError(data.SaveError)
+			}
+			@components.ToggleField("enabled", "Enable votekick", "", data.Settings.VotekickEnabled)
+			@components.ToggleField("auto_timeout", "Automatically time out the target", "When the vote reaches its passage threshold early, the timeout lasts until the earliest kick time. Heimdallr needs the Timeout Members permission.", data.Settings.VotekickAutoTimeout)
+			@components.NumberField("newcomer_hours", "Newcomer window (hours)", float64(data.Settings.VotekickNewcomerHours), model.MinVotekickNewcomerHours, model.MaxVotekickNewcomerHours, 1)
+			@components.NumberField("newcomer_messages", "Messages before newcomer window starts", float64(data.Settings.VotekickActivityMessages), 0, model.MaxVotekickActivityMessages, 1)
+			<p>Use 0 to start the target's window on join. With a message threshold, the target stays eligible until the window elapses after that many observed messages. Voters qualify by join time.</p>
+			@components.NumberField("vote_minutes", "Minimum voting time (minutes)", float64(data.Settings.VotekickDurationMinutes), model.MinVotekickDurationMinutes, model.MaxVotekickDurationMinutes, 1)
+			@components.NumberField("cutoff_minutes", "Voting cutoff (minutes)", float64(data.Settings.VotekickCutoff()), model.MinVotekickDurationMinutes, model.MaxVotekickDurationMinutes, 1)
+			@components.NumberField("minimum_yes", "Minimum Yes votes", float64(data.Settings.VotekickMinimumYes), model.MinVotekickMinimumYes, model.MaxVotekickMinimumYes, 1)
+			<p>After the minimum voting time, a vote can kick as soon as it reaches the minimum Yes count and two-thirds support. Votes still short of support expire at the cutoff.</p>
+			<p>Members removed by a vote are held for review if they rejoin. Set up the pending and approved roles in <a href="#gatekeep">Gatekeep</a>.</p>
+			<p>Opening and closing notices go to the <a href="#mod-channel">Moderator Channel</a>.</p>
+			@components.SaveButton()
+		</form>
+	</section>
+}

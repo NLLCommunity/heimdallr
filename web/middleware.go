@@ -196,7 +196,14 @@ func authMiddleware(next http.Handler, public publicPaths) http.Handler {
 // bodyLimitMiddleware caps request bodies at maxRequestBodyBytes.
 func bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		limit := maxRequestBodyBytes
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/guild/") {
+			_, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/guild/"), "/")
+			if path == "settings/gatekeep" || path == "settings/gatekeep/preview" {
+				limit = maxGatekeepFormBytes
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

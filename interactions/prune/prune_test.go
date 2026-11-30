@@ -1,16 +1,23 @@
 package prune
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/NLLCommunity/heimdallr/model"
 )
 
 func TestRegisterInstallsPruneRoutes(t *testing.T) {
@@ -114,4 +121,162 @@ func componentCustomIDs(t *testing.T, msg discord.MessageCreate) []string {
 		}
 	}
 	return ids
+}
+
+func TestGatekeepPruneCandidatesRetainReviewOwner(t *testing.T) {
+	store := pruneTestStore(t)
+	const guild = 42
+	manual := model.GatekeepConfig{GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 11, ApprovedRole: 12}}
+	conditional := model.GatekeepConfig{GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 21, ApprovedRole: 22}}
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepManual, manual, nil))
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepConditional, conditional, nil))
+	require.NoError(t, store.SaveMaster(guild, true, model.GatekeepManual, 0))
+	cutoff := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	member := discord.Member{User: discord.User{ID: 31}, JoinedAt: &cutoff, RoleIDs: []snowflake.ID{11}}
+	legacy, eligible, err := makePruneCandidate(store, guild, member, cutoff)
+	require.NoError(t, err)
+	require.True(t, eligible)
+	require.Equal(t, model.GatekeepManual, legacy.snapshot.System)
+	member.User.ID++
+	member.RoleIDs = []snowflake.ID{21}
+	record := model.GatekeepAdmission{GuildID: guild, UserID: member.User.ID, JoinedAt: cutoff, System: model.GatekeepConditional, Status: model.AdmissionReview, GatekeepConfiguration: conditional.GatekeepConfiguration}
+	_, _, err = store.StartAdmission(record)
+	require.NoError(t, err)
+	conditional.Revision = 1
+	conditional.PendingRole = 23
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepConditional, conditional, nil))
+	origin, eligible, err := makePruneCandidate(store, guild, member, cutoff)
+	require.NoError(t, err)
+	require.True(t, eligible)
+	require.Equal(t, model.GatekeepConditional, origin.snapshot.System)
+	require.Equal(t, snowflake.ID(21), origin.snapshot.PendingRole)
+	require.Equal(t, snowflake.ID(22), origin.snapshot.ApprovedRole)
+	pruneID := uuid.New()
+	_, err = preparePruneMembers(pruneID, []pruneCandidate{legacy, origin})
+	require.NoError(t, err)
+	rows, err := model.GetMembersToPrune(pruneID, guild)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, cutoff, rows[1].JoinedAt)
+	require.Equal(t, snowflake.ID(21), rows[1].PendingRole)
+
+	member.RoleIDs = append(member.RoleIDs, 22)
+	_, eligible, err = makePruneCandidate(store, guild, member, cutoff)
+	require.NoError(t, err)
+	require.False(t, eligible)
+	fresh := cutoff.Add(time.Second)
+	member.JoinedAt = &fresh
+	member.User.ID++
+	member.RoleIDs = []snowflake.ID{11}
+	_, eligible, err = makePruneCandidate(store, guild, member, cutoff)
+	require.NoError(t, err)
+	require.False(t, eligible)
+}
+
+func pruneTestStore(t *testing.T) model.GatekeepStore {
+	t.Helper()
+	previous := model.DB
+	db, err := model.InitDB(filepath.Join(t.TempDir(), "prune.db"))
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { model.DB = previous; _ = sqlDB.Close() })
+	return model.GatekeepStore{DB: db}
+}
+
+type pruneConfirmationREST struct {
+	member    *discord.Member
+	lookupErr error
+	removals  int
+}
+
+func (p *pruneConfirmationREST) GetMember(snowflake.ID, snowflake.ID, ...rest.RequestOpt) (*discord.Member, error) {
+	return p.member, p.lookupErr
+}
+
+func (p *pruneConfirmationREST) RemoveMember(snowflake.ID, snowflake.ID, ...rest.RequestOpt) error {
+	p.removals++
+	return nil
+}
+
+func TestPruneRechecksCurrentMembership(t *testing.T) {
+	store := pruneTestStore(t)
+	const guild = 42
+	manual := model.GatekeepConfig{GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 11, ApprovedRole: 12}}
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepManual, manual, nil))
+	joined := time.Now().UTC().Add(-time.Hour)
+	member := discord.Member{GuildID: guild, User: discord.User{ID: 23}, RoleIDs: []snowflake.ID{11}, JoinedAt: &joined}
+	candidate, eligible, err := makePruneCandidate(store, guild, member, time.Now())
+	require.NoError(t, err)
+	require.True(t, eligible)
+	row := candidate.snapshot
+	row.PruneID = uuid.New()
+	require.NoError(t, model.AddPruneCandidates([]model.MemberPendingPrune{row}))
+	client := &pruneConfirmationREST{member: &member}
+	ctx := context.Background()
+
+	member.RoleIDs = []snowflake.ID{11, 12}
+	kicked, err := kickCandidate(ctx, client, store, row)
+	require.NoError(t, err)
+	require.False(t, kicked)
+	member.RoleIDs = []snowflake.ID{11}
+	rejoined := joined.Add(time.Minute)
+	member.JoinedAt = &rejoined
+	kicked, err = kickCandidate(ctx, client, store, row)
+	require.NoError(t, err)
+	require.False(t, kicked)
+	member.JoinedAt = &joined
+	client.lookupErr = errors.New("Discord unavailable")
+	kicked, err = kickCandidate(ctx, client, store, row)
+	require.ErrorIs(t, err, client.lookupErr)
+	require.False(t, kicked)
+	client.lookupErr = nil
+	manual.Revision++
+	manual.ApprovedRole = 13
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepManual, manual, nil))
+	kicked, err = kickCandidate(ctx, client, store, row)
+	require.NoError(t, err)
+	require.False(t, kicked)
+	require.Zero(t, client.removals)
+
+	manual.Revision++
+	manual.ApprovedRole = 12
+	require.NoError(t, store.SaveConfig(guild, model.GatekeepManual, manual, nil))
+	kicked, err = kickCandidate(ctx, client, store, row)
+	require.NoError(t, err)
+	require.True(t, kicked)
+	kicked, err = kickCandidate(ctx, client, store, row)
+	require.NoError(t, err)
+	require.False(t, kicked)
+	require.Equal(t, 1, client.removals)
+}
+
+func TestPruneClearsRecordedReviewAndKeepsBookkeeping(t *testing.T) {
+	store := pruneTestStore(t)
+	const guild = 42
+	joined := time.Now().UTC().Add(-48 * time.Hour)
+	member := discord.Member{GuildID: guild, User: discord.User{ID: 23}, RoleIDs: []snowflake.ID{21}, JoinedAt: &joined}
+	admission := model.GatekeepAdmission{GuildID: guild, UserID: member.User.ID, JoinedAt: joined,
+		Status: model.AdmissionReview, System: model.GatekeepConditional,
+		GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 21, ApprovedRole: 22},
+	}
+	_, _, err := store.StartAdmission(admission)
+	require.NoError(t, err)
+	candidate, eligible, err := makePruneCandidate(store, guild, member, time.Now().Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.True(t, eligible)
+	id := uuid.New()
+	_, err = preparePruneMembers(id, []pruneCandidate{candidate})
+	require.NoError(t, err)
+	candidate.snapshot.PruneID = id
+	client := &pruneConfirmationREST{member: &member}
+	kicked, err := kickCandidate(context.Background(), client, store, candidate.snapshot)
+	require.NoError(t, err)
+	require.True(t, kicked)
+	state, err := store.Admission(guild, member.User.ID)
+	require.NoError(t, err)
+	require.Nil(t, state)
+	pruned, err := model.IsMemberPruned(guild, member.User.ID)
+	require.NoError(t, err)
+	require.True(t, pruned)
 }
