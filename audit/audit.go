@@ -170,7 +170,7 @@ func Log(entry Entry) {
 // The toggle is consulted on every gateway event (message edits, member
 // updates, etc.) so an uncached DB read for each one is wasteful in busy
 // guilds. The toggle changes infrequently, so a short TTL is sufficient;
-// SetGuildSettings call sites that need instant effect call
+// Settings writers that need instant effect call
 // InvalidateShouldLogCache after a successful save.
 const shouldLogCacheTTL = 30 * time.Second
 

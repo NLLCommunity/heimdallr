@@ -29,7 +29,7 @@ func AdminJoinMessageHandler(e *handler.CommandEvent) error {
 		settings.JoinMessage = "Welcome to the server, {{User.Mention}}!"
 		settings.JoinMessageV2 = false
 		settings.JoinMessageV2Json = ""
-		err = model.SetGuildSettings(settings)
+		err = model.UpdateGuildSettingsColumns(settings, "JoinMessage", "JoinMessageV2", "JoinMessageV2Json")
 		if err != nil {
 			return err
 		}
@@ -119,7 +119,7 @@ func AdminJoinMessageModalHandler(e *handler.ModalEvent) error {
 	settings.JoinMessageV2 = false
 	settings.JoinMessageV2Json = ""
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "JoinMessage", "JoinMessageV2", "JoinMessageV2Json")
 	if err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func AdminLeaveMessageHandler(e *handler.CommandEvent) error {
 		settings.LeaveMessage = "{{User.Mention}} has left the server."
 		settings.LeaveMessageV2 = false
 		settings.LeaveMessageV2Json = ""
-		err = model.SetGuildSettings(settings)
+		err = model.UpdateGuildSettingsColumns(settings, "LeaveMessage", "LeaveMessageV2", "LeaveMessageV2Json")
 		if err != nil {
 			return err
 		}
@@ -240,7 +240,7 @@ func AdminLeaveMessageModalHandler(e *handler.ModalEvent) error {
 	settings.LeaveMessageV2 = false
 	settings.LeaveMessageV2Json = ""
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "LeaveMessage", "LeaveMessageV2", "LeaveMessageV2Json")
 	if err != nil {
 		return err
 	}

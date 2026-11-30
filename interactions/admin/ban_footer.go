@@ -27,7 +27,7 @@ func AdminBanFooterHandler(e *handler.CommandEvent) error {
 
 	if hasAlwaysSend {
 		settings.AlwaysSendBanFooter = alwaysSend
-		err = model.SetGuildSettings(settings)
+		err = model.UpdateGuildSettingsColumns(settings, "AlwaysSendBanFooter")
 		if err != nil {
 			return e.CreateMessage(ix.EphemeralMessageContent("Failed to save settings."))
 		}
@@ -41,7 +41,7 @@ func AdminBanFooterHandler(e *handler.CommandEvent) error {
 	if hasReset && resetOption == "reset" {
 		settings.BanFooter = ""
 		settings.AlwaysSendBanFooter = false
-		err = model.SetGuildSettings(settings)
+		err = model.UpdateGuildSettingsColumns(settings, "BanFooter", "AlwaysSendBanFooter")
 		if err != nil {
 			return err
 		}
@@ -104,7 +104,7 @@ func AdminBanFooterModalHandler(e *handler.ModalEvent) error {
 
 	settings.BanFooter = message
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "BanFooter")
 	if err != nil {
 		return e.CreateMessage(ix.EphemeralMessageContent("Failed to update ban footer"))
 	}

@@ -52,7 +52,7 @@ func AdminPostsHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(postsInfo(settings)))
 	}
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "PostsModRoleID")
 	if err != nil {
 		return err
 	}

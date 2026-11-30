@@ -69,7 +69,7 @@ func AdminJoinLeaveHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(joinLeaveInfo(settings)))
 	}
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "JoinMessageEnabled", "LeaveMessageEnabled", "JoinLeaveChannel")
 	if err != nil {
 		return err
 	}

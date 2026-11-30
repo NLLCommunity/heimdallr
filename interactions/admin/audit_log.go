@@ -86,7 +86,7 @@ func AdminAuditLogHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(auditLogInfo(settings)))
 	}
 
-	if err := model.SetGuildSettings(settings); err != nil {
+	if err := model.UpdateGuildSettingsColumns(settings, "AuditLogEnabled", "AuditMessageRetentionDays", "AuditMemberRetentionDays", "AuditGuildRetentionDays"); err != nil {
 		return err
 	}
 	// Clear the cached AuditLogEnabled flag so the new value takes effect

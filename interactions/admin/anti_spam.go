@@ -109,7 +109,7 @@ func AdminAntiSpamHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(antiSpamInfo(settings)))
 	}
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "AntiSpamEnabled", "AntiSpamCount", "AntiSpamCooldownSeconds", "AntiSpamTimeoutMinutes")
 	if err != nil {
 		slog.Warn("Failed to set guild settings", "err", err)
 		return err

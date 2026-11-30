@@ -38,7 +38,7 @@ func AdminModChannelHandler(e *handler.CommandEvent) error {
 		message = fmt.Sprintf("Moderator channel set to <#%d>", channel.ID)
 	}
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "ModeratorChannel")
 	if err != nil {
 		return err
 	}

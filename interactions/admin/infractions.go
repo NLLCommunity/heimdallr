@@ -66,7 +66,7 @@ func AdminInfractionsHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(infractionInfo(settings)))
 	}
 
-	err = model.SetGuildSettings(settings)
+	err = model.UpdateGuildSettingsColumns(settings, "InfractionHalfLifeDays", "NotifyOnWarnedUserJoin", "NotifyWarnSeverityThreshold")
 	if err != nil {
 		return err
 	}
