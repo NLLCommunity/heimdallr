@@ -175,7 +175,7 @@ func TestVotekickReturnRequiresApprovalAcrossDepartures(t *testing.T) {
 		return &member, nil
 	})}
 	require.NoError(t, store.DB.Create(&model.GuildSettings{GuildID: 42, ModeratorChannel: 99}).Error)
-	votes := model.VotekickStore{DB: store.DB}
+	votes := model.VotekickStore(store)
 	require.NoError(t, votes.PrepareRejoin(ctx, model.VotekickRejoinHold{
 		GuildID: guild.ID, UserID: user.ID, VoteID: 8, KickedJoinedAt: joined, System: model.GatekeepManual,
 		GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 101, ApprovedRole: 102},
@@ -230,7 +230,7 @@ func TestVotekickRejoinRetriesRoleFailureAndKeepsHoldOnApprovalRace(t *testing.T
 		return &member, nil
 	})}
 	require.NoError(t, store.DB.Create(&model.GuildSettings{GuildID: guild.ID, ModeratorChannel: 99}).Error)
-	votes := model.VotekickStore{DB: store.DB}
+	votes := model.VotekickStore(store)
 	require.NoError(t, votes.PrepareRejoin(ctx, model.VotekickRejoinHold{
 		GuildID: guild.ID, UserID: user.ID, VoteID: 8, KickedJoinedAt: joined, System: model.GatekeepManual,
 		GatekeepConfiguration: model.GatekeepConfiguration{PendingRole: 101, ApprovedRole: 102},

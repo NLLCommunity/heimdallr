@@ -90,7 +90,7 @@ var Admin = rave.Slash("admin", "admin commands").
 					AddChoice("All", "all"),
 			).Handle(AdminGatekeepHandler),
 
-		rave.SubCommand("gatekeep-message", "View or set the gatekeep message").
+		rave.SubCommand("gatekeep-message", "View or set the Manual Gatekeep approval message").
 			AddOptions(
 				gatekeepSystemOption("system", "The system to edit (defaults to manual)"),
 				rave.OptionString("reset", "Reset the gatekeep message to its default value").

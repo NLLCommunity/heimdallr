@@ -38,6 +38,9 @@ type GatekeepPanelData struct {
 	ApprovedMessage string
 	ApprovedMessageV2 bool
 	ApprovedMessageV2Json string
+	PendingMessageChannel string
+	PendingMessage string
+	Channels []components.ChannelGroup
 	Roles []components.RoleInfo
 	Placeholders []utils.MessageTemplatePlaceholder
 	SaveSuccess bool
@@ -118,11 +121,15 @@ templ GatekeepPanel(data GatekeepPanelData) {
 			@components.RoleSelect(data.field("approved_role"), "Approved role", data.Roles, data.ApprovedRole)
 			if data.System == model.GatekeepManual {
 				@components.ToggleField("add_pending_role_on_join", "Assign pending role on join", "", data.AddPendingRoleOnJoin)
-			}
-			<h4>Approval message</h4>
-			@PlaceholderHelp(data.Placeholders)
-			@V2MessageToggle(data.field("approved_message"), data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
-			if data.System == model.GatekeepConditional {
+				<h4>Approval message</h4>
+				@PlaceholderHelp(data.Placeholders)
+				@V2MessageToggle("approved_message", data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
+			} else {
+				<h4>Pending member message</h4>
+				<p>Sent when Conditional Gatekeep places a member in review. Choose a channel pending members can read.</p>
+				@components.ChannelSelect("conditional_pending_message_channel", "Pending message channel", data.Channels, data.PendingMessageChannel)
+				@components.TextareaField("conditional_pending_message", "Message to pending members", data.PendingMessage, "Leave blank to turn off this message.")
+				@PlaceholderHelp(data.Placeholders)
 				@GatekeepRules(data.Rules, data.RuleIssues)
 			}
 			@components.SaveButton()

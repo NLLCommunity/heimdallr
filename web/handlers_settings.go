@@ -219,7 +219,7 @@ func handleDashboard(client *bot.Client) http.HandlerFunc {
 			ExtraScripts: []string{"gatekeep-rules.js"},
 		}
 
-		gatekeepData, err := loadGatekeepData(*settings, roles)
+		gatekeepData, err := loadGatekeepData(*settings, roles, channels)
 		if err != nil {
 			http.Error(w, "failed to load Gatekeep settings", http.StatusInternalServerError)
 			return

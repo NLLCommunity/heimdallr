@@ -120,7 +120,7 @@ test('post editing, stable message reorder and save preserve explicit JSON', asy
 test('settings synchronize hidden inputs and dirty state through an HTMX replacement', async () => {
   const {page,errors,submissions} = await open('settings');
   try {
-    await ready(page,3);
+    await ready(page,2);
     const gate = page.locator('#gatekeep-manual');
     assert.equal(await gate.locator('discord-message-editor').evaluate(el=>el.form), null);
     await gate.locator('discord-message-editor textarea').fill('Updated {{user}}');
@@ -131,7 +131,7 @@ test('settings synchronize hidden inputs and dirty state through an HTMX replace
     await gate.getByRole('button', {name:'Save',exact:true}).click();
     await expect.poll(()=>submissions.filter(x=>x.path.endsWith('/gatekeep')).length).toBe(1);
     assert.deepEqual(JSON.parse(submissions.find(x=>x.path.endsWith('/gatekeep')).body.approved_message_v2_json),[{type:10,content:'Updated {{user}}',id:17}]);
-    await ready(page,3);
+    await ready(page,2);
     await expect(gate.locator('discord-message-editor textarea')).toHaveValue('Hello {{user}}');
     await gate.locator('discord-message-editor textarea').fill('Edited after swap');
     await expect(gate.getByText('Unsaved changes',{exact:true})).toBeVisible();
@@ -145,7 +145,7 @@ test('settings synchronize hidden inputs and dirty state through an HTMX replace
 test('invalid V2 settings drafts cannot submit until corrected', async () => {
   const {page,submissions,errors} = await open('settings');
   try {
-    await ready(page,3);
+    await ready(page,2);
     const gate = page.locator('#gatekeep-manual');
     const content = gate.locator('discord-message-editor textarea');
     await content.fill('');
@@ -161,7 +161,7 @@ test('invalid V2 settings drafts cannot submit until corrected', async () => {
 test('failed bundle blocks V2 saves but does not block V2-off settings', async () => {
   const {page,submissions,errors} = await open('settings',{failBundle:true});
   try {
-    await expect(page.locator('[data-editor-state="error"]')).toHaveCount(3);
+    await expect(page.locator('[data-editor-state="error"]')).toHaveCount(2);
     await expect(page.locator('#birthday [x-bind\\:data-editor-enabled]')).toHaveAttribute('data-editor-enabled','false');
     await page.locator('#gatekeep-manual').getByRole('button',{name:'Save',exact:true}).click();
     assert.equal(submissions.length,0);
@@ -238,7 +238,7 @@ test('conditional rule drafts survive panel changes and validation responses', a
     const conditional = page.locator('#gatekeep-conditional');
     const manual = page.locator('#gatekeep-manual');
     await page.getByRole('button', {name:'Conditional', exact:true}).click();
-    await expect(conditional.getByRole('textbox', {name:'Message',exact:true})).toHaveValue('Conditional welcome');
+    await expect(conditional.getByRole('textbox', {name:'Message to pending members'})).toHaveValue('Please wait for manual review.');
     await conditional.getByRole('button', {name:'Add rule',exact:true}).click();
     await conditional.getByRole('button', {name:'Add rule',exact:true}).click();
     const rows = conditional.locator('.gatekeep-rule');
@@ -306,24 +306,27 @@ test('Gatekeep preview submits only the draft and renders escaped results', asyn
 test('Gatekeep selection and configuration saves preserve the other panels', async () => {
   const {page, errors, submissions} = await open('settings');
   try {
-    await ready(page,3);
+    await ready(page,2);
     const manual = page.locator('#gatekeep-manual');
     const conditional = page.locator('#gatekeep-conditional');
     const master = page.locator('#gatekeep-master');
     await manual.locator('discord-message-editor textarea').fill('Unsaved manual welcome');
     await page.getByRole('button',{name:'Conditional',exact:true}).click();
-    await conditional.getByRole('textbox',{name:'Message',exact:true}).fill('Updated conditional welcome');
+    await expect(conditional.getByRole('heading',{name:'Approval message'})).toHaveCount(0);
+    await expect(conditional.getByLabel('Pending message channel')).toHaveValue('123');
+    await conditional.getByRole('textbox',{name:'Message to pending members'}).fill('Updated pending review instructions');
     await master.locator('#gatekeep-system').selectOption('conditional');
     await master.getByRole('switch',{name:'Enable Gatekeep globally'}).check();
     await master.getByRole('button',{name:'Save',exact:true}).click();
     await expect(master.getByText('Currently selected: conditional')).toBeVisible();
-    await expect(conditional.getByRole('textbox',{name:'Message',exact:true})).toHaveValue('Updated conditional welcome');
+    await expect(conditional.getByRole('textbox',{name:'Message to pending members'})).toHaveValue('Updated pending review instructions');
     await conditional.getByRole('button',{name:'Save',exact:true}).click();
     await expect(conditional.getByText('Saved',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Manual',exact:true}).click();
     await expect(manual.locator('discord-message-editor textarea')).toHaveValue('Unsaved manual welcome');
     assert.deepEqual(submissions.map(({body}) => [body.operation, body.system]), [['master','conditional'],['configuration','conditional']]);
-    assert.equal(submissions[1].body.conditional_approved_message,'Updated conditional welcome');
+    assert.equal(submissions[1].body.conditional_pending_message_channel,'123');
+    assert.equal(submissions[1].body.conditional_pending_message,'Updated pending review instructions');
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 });

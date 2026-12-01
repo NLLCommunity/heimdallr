@@ -50,7 +50,8 @@ func compileExpression(source string) (*vm.Program, []string, error) {
 	if err := inspectExpression(tree.Node, 0, inputs); err != nil {
 		var located *file.Error
 		if errors.As(err, &located) {
-			located.Bind(tree.Source)
+			// Bind adds source context to the existing error in place.
+			_ = located.Bind(tree.Source)
 		}
 		return nil, nil, err
 	}

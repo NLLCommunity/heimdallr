@@ -80,7 +80,7 @@ func TestSelectableGatekeepLifecycle(t *testing.T) {
 	const guildID = 87213
 	const moderatorChannel = 51
 	welcomeChannel := snowflake.ID(52)
-	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 11, 28, 10, 0, 0, 527143000, time.UTC)
 	joined := now.Add(-48 * time.Hour)
 	guild := discord.Guild{ID: guildID, SystemChannelID: &welcomeChannel}
 	ctx := context.Background()
@@ -130,7 +130,7 @@ func TestSelectableGatekeepLifecycle(t *testing.T) {
 	}
 	require.Equal(t, []snowflake.ID{22}, api.members[passing.User.ID].RoleIDs)
 	require.Equal(t, model.AdmissionApproved, admission(passing.User.ID).Status)
-	require.Contains(t, api.messages[welcomeChannel][0].Content, "Approved automatically")
+	require.Empty(t, api.messages[welcomeChannel])
 	require.Equal(t, []snowflake.ID{21}, api.members[review.User.ID].RoleIDs)
 	require.Equal(t, "Too new", admission(review.User.ID).Reasons[0].RuleName)
 	require.Equal(t, []snowflake.ID{21}, api.members[retrievalFailure.User.ID].RoleIDs)
@@ -143,13 +143,15 @@ func TestSelectableGatekeepLifecycle(t *testing.T) {
 	config.PendingRole, config.ApprovedRole, config.ApprovedMessage = 31, 32, "New configuration"
 	require.NoError(t, gatekeep.SaveConfiguration(store, guildID, model.GatekeepConditional, config, nil))
 	require.NoError(t, service.Join(ctx, guild, review, nil))
+	restMember := api.members[review.User.ID]
+	restMember.JoinedAt = new(review.JoinedAt.Truncate(time.Millisecond))
+	api.members[review.User.ID] = restMember
 	result, err := service.Approve(ctx, guild, review.User.ID, "", gatekeep.ApprovalActor{Moderator: discord.User{ID: 99, Username: "moderator"}})
 	require.NoError(t, err)
 	require.Equal(t, gatekeep.ApprovalRolesComplete, result.Roles.State)
 	require.Equal(t, []snowflake.ID{22}, api.members[review.User.ID].RoleIDs)
-	require.Contains(t, api.messages[welcomeChannel][1].Content, "Conditional welcome")
-	require.Contains(t, api.messages[welcomeChannel][1].Content, "Approved by <@99>")
-	t.Log("Switch-back and subsequent editing preserved the original conditional roles and welcome for moderator approval")
+	require.Empty(t, api.messages[welcomeChannel])
+	t.Log("Switch-back and subsequent editing preserved the original conditional roles for moderator approval")
 
 	candidate, eligible, err := makePruneCandidate(store, guildID, api.members[retrievalFailure.User.ID], now.Add(-24*time.Hour))
 	require.NoError(t, err)

@@ -17,6 +17,8 @@ import (
 	"github.com/NLLCommunity/heimdallr/utils"
 )
 
+const conditionalMessageSettings = "Set the pending member message in the dashboard under Settings → Gatekeep → Conditional."
+
 type gatekeepMessageTarget struct {
 	System model.GatekeepSystem `rave:"system"`
 }
@@ -41,6 +43,9 @@ func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 	target, err := model.ResolveGatekeepSystem(model.GatekeepSystem(data.String("system")))
 	if err != nil {
 		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	if target == model.GatekeepConditional {
+		return e.CreateMessage(interactions.EphemeralMessageContent(conditionalMessageSettings))
 	}
 	store := model.GatekeepStore{DB: model.DB}
 	config, _, err := store.Config(guild, target)
@@ -91,6 +96,9 @@ func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 	if err != nil {
 		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
 	}
+	if target == model.GatekeepConditional {
+		return e.CreateMessage(interactions.EphemeralMessageContent(conditionalMessageSettings))
+	}
 	store := model.GatekeepStore{DB: model.DB}
 	config, _, err := store.Config(*e.GuildID(), target)
 	if err != nil {
@@ -117,6 +125,9 @@ func AdminGatekeepMessageModalHandler(e *handler.ModalEvent) error {
 	target, revision, err := parseGatekeepModalTarget(e.Vars)
 	if err != nil {
 		return e.CreateMessage(interactions.EphemeralMessageContent(err.Error()))
+	}
+	if target == model.GatekeepConditional {
+		return e.CreateMessage(interactions.EphemeralMessageContent(conditionalMessageSettings))
 	}
 	store := model.GatekeepStore{DB: model.DB}
 	if err := saveGatekeepMessage(store, *e.GuildID(), target, revision, e.Data.Text("message")); err != nil {

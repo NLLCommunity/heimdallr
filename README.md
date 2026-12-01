@@ -7,17 +7,16 @@ It is developed in Go, and uses the Disgo library for Discord.
 ## Gatekeep approval
 
 Moderators with **Kick Members** can use `/approve user:<member>` or the
-**Approve** user context action. A recorded review uses the roles and welcome
-message captured when the review began, even after switching systems. For
+**Approve** user context action. A recorded review uses the roles captured when the review began, even after
+switching systems. For
 members awaiting review from before the upgrade, Gatekeep identifies the
 system by the member's pending role. If both systems match, use the `system`
 option on `/approve` to choose the intended configuration.
 
 If the approved role cannot be added, the pending role stays in place. If
 adding approval succeeds but removing the pending role fails, retry approval
-to finish clearing the pending role. A welcome message is sent after the role
-changes complete. A missing channel or failed welcome leaves the approval in
-place.
+to finish clearing the pending role. Manual Gatekeep can send an optional welcome message after the role changes
+complete. A missing channel or failed welcome leaves the approval in place.
 
 Gatekeep's global enable setting controls join automation. Manual Gatekeep
 can assign its pending role on join. Conditional Gatekeep with no enabled
@@ -25,6 +24,12 @@ rules holds every new member for review. Conditional approval needs distinct
 pending and approved roles that the bot can manage. Missing roles, Discord
 permission failures, and unavailable rule inputs are recorded or logged for
 moderator follow-up.
+
+Set **Pending member message** under **Settings → Gatekeep → Conditional** to
+tell members what to do while they wait for review. Choose a text channel
+pending members can read and enter a plain-text template. Conditional Gatekeep
+sends it once after applying the pending role. Leave the message blank to
+disable it. Approval under Conditional Gatekeep only changes roles.
 
 Conditional review reasons go to the configured moderator channel and appear
 in the approval response. A missing channel or failed notification leaves the

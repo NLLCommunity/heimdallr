@@ -38,7 +38,7 @@ func main() {
 	}))
 	write("sandbox", pages.Sandbox(layouts.NavData{}, pages.SandboxData{GuildID: "1", Channels: channels}))
 	manual := partials.GatekeepPanelData{GuildID: "1", System: model.GatekeepManual, ApprovedMessageV2: true, ApprovedMessageV2Json: `[{"type":10,"content":"Hello {{user}}","id":17}]`}
-	conditional := partials.GatekeepPanelData{GuildID: "1", System: model.GatekeepConditional, ApprovedMessage: "Conditional welcome"}
+	conditional := partials.GatekeepPanelData{GuildID: "1", System: model.GatekeepConditional, PendingMessage: "Please wait for manual review.", PendingMessageChannel: "123", Channels: channels}
 	settings := partials.SettingsGatekeep(partials.GatekeepData{
 		Master: partials.GatekeepMasterData{GuildID: "1", System: model.GatekeepManual, SavedSystem: model.GatekeepManual}, Manual: manual,
 		Conditional: conditional,
@@ -60,7 +60,7 @@ func main() {
 		GuildID: "1", System: model.GatekeepConditional, SavedSystem: model.GatekeepConditional, Enabled: true, SaveSuccess: true,
 	}))
 	updated := conditional
-	updated.ApprovedMessage = "Updated conditional welcome"
+	updated.PendingMessage = "Updated pending review instructions"
 	updated.SaveSuccess = true
 	write("gatekeep-conditional", partials.GatekeepPanel(updated))
 	invalid := conditional

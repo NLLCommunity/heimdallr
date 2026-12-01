@@ -61,13 +61,13 @@ func TestGatekeepDashboardSettings(t *testing.T) {
 	response := postGatekeep(client, 20, manual)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	conditional := url.Values{"operation": {"configuration"}, "system": {"conditional"}, "revision": {"0"}, "rules": {"[]"},
-		"conditional_pending_role": {"11"}, "conditional_approved_role": {"13"}, "conditional_approved_message_v2": {"true"},
-		"conditional_approved_message_v2_json": {`[{"type":10,"content":"Conditional welcome"}]`},
+		"conditional_pending_role": {"11"}, "conditional_approved_role": {"13"},
+		"conditional_pending_message_channel": {"100"}, "conditional_pending_message": {"Please wait for review."},
 	}
 	response = postGatekeep(client, 20, conditional)
 	require.Equal(t, http.StatusUnprocessableEntity, response.Code)
 	require.Contains(t, response.Body.String(), "cannot assign")
-	require.Contains(t, response.Body.String(), "Conditional welcome")
+	require.Contains(t, response.Body.String(), "Please wait for review.")
 	config, _, err := store.Config(10, model.GatekeepConditional)
 	require.NoError(t, err)
 	require.Zero(t, config.Revision)
@@ -90,14 +90,15 @@ func TestGatekeepDashboardSettings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, settings.GatekeepSystem, current.GatekeepSystem)
 	require.True(t, current.GatekeepEnabled)
-	data, err := loadGatekeepData(settings, nil)
+	data, err := loadGatekeepData(settings, nil, nil)
 	require.NoError(t, err)
 	var html strings.Builder
 	require.NoError(t, partials.SettingsGatekeep(data).Render(context.Background(), &html))
-	for _, value := range []string{`id="gatekeep-master"`, `id="gatekeep-manual"`, `id="gatekeep-conditional"`, "Conditional welcome", "Manual welcome"} {
+	for _, value := range []string{`id="gatekeep-master"`, `id="conditional_pending_message"`, `id="gatekeep-manual"`, `id="gatekeep-conditional"`, "Please wait for review.", "Manual welcome"} {
 		require.Contains(t, html.String(), value)
 	}
-	require.True(t, data.Conditional.ApprovedMessageV2)
+	require.Equal(t, "Please wait for review.", data.Conditional.PendingMessage)
+	require.NotContains(t, html.String(), "conditional_approved_message")
 }
 
 type gatekeepPreviewREST struct {
@@ -180,4 +181,37 @@ func TestGatekeepPreviewReadOnly(t *testing.T) {
 	_, saved, err := store.Config(10, model.GatekeepConditional)
 	require.NoError(t, err)
 	require.Empty(t, saved)
+}
+
+func TestGatekeepDashboardValidatesConditionalPendingMessage(t *testing.T) {
+	client := setupBirthdayWebTest(t)
+	store := model.GatekeepStore{DB: model.DB}
+	require.NoError(t, store.SaveConfig(10, model.GatekeepManual, model.GatekeepConfig{
+		GatekeepConfiguration: model.GatekeepConfiguration{ApprovedMessage: "Existing welcome"},
+	}, nil))
+	form := url.Values{
+		"operation": {"configuration"}, "system": {"conditional"}, "revision": {"0"}, "rules": {"[]"},
+		"conditional_pending_message_channel": {"999"},
+		"conditional_pending_message":         {"Hi {{User.Mention}}. Your membership is pending."},
+	}
+	require.Equal(t, http.StatusUnprocessableEntity, postGatekeep(client, 20, form).Code)
+
+	form.Set("conditional_pending_message_channel", "100")
+	res := postGatekeep(client, 20, form)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), "data-save-success")
+	settings, err := store.Settings(10)
+	require.NoError(t, err)
+	config, _, err := store.Config(10, model.GatekeepConditional)
+	require.NoError(t, err)
+	require.Equal(t, snowflake.ID(100), config.PendingMessageChannel)
+	require.Equal(t, form.Get("conditional_pending_message"), config.PendingMessage)
+	require.Equal(t, "Existing welcome", settings.GatekeepApprovedMessage)
+
+	form.Set("conditional_pending_message", " ")
+	form.Set("revision", "1")
+	require.Equal(t, http.StatusOK, postGatekeep(client, 20, form).Code)
+	config, _, err = store.Config(10, model.GatekeepConditional)
+	require.NoError(t, err)
+	require.Empty(t, config.PendingMessage)
 }

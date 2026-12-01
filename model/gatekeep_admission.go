@@ -45,10 +45,12 @@ type GatekeepAdmission struct {
 	PolicyRevision        uint64
 	VotekickVoteID        uint64 `gorm:"not null;default:0"`
 	GatekeepConfiguration `gorm:"embedded"`
+	GatekeepPendingNotice `gorm:"embedded"`
 	Status                GatekeepAdmissionStatus
 	Reasons               []GatekeepReason `gorm:"serializer:json"`
 	OperationalError      string
 	ReviewMessage         GatekeepNotificationStatus
+	PendingMemberMessage  GatekeepNotificationStatus
 	WelcomeMessage        GatekeepNotificationStatus
 }
 
@@ -62,7 +64,7 @@ func (a GatekeepAdmission) SupersededBy(joined time.Time) bool {
 	return !latest.IsZero() && joined.After(latest)
 }
 
-var ErrGatekeepAdmissionChanged = errors.New("Gatekeep admission no longer matches the current membership")
+var ErrGatekeepAdmissionChanged = errors.New("the Gatekeep admission no longer matches the current membership")
 
 func (s GatekeepStore) Admission(guildID, userID snowflake.ID) (*GatekeepAdmission, error) {
 	return findGatekeepAdmission(s.DB, guildID, userID)
@@ -137,6 +139,14 @@ func updateGatekeepAdmission(db *gorm.DB, admission GatekeepAdmission) error {
 		return ErrGatekeepAdmissionChanged
 	}
 	return nil
+}
+
+func (s GatekeepStore) ChangePendingMemberMessage(admission GatekeepAdmission, from, to GatekeepNotificationStatus) (bool, error) {
+	result := s.DB.Model(&admission).
+		Where("joined_at = ? AND votekick_vote_id = ? AND status = ?", admission.JoinedAt.UTC(), admission.VotekickVoteID, AdmissionReview).
+		Where("COALESCE(pending_member_message, '') = ?", from).
+		Update("pending_member_message", to)
+	return result.RowsAffected == 1, result.Error
 }
 
 func (s GatekeepStore) DeleteAdmission(guildID, userID snowflake.ID, joinedAt time.Time) error {

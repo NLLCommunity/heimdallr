@@ -101,7 +101,10 @@ func TestGatekeepCommandAuditTargets(t *testing.T) {
 
 	event, _ := newAdminBirthdayCommandEvent(t, "gatekeep", `{"name":"reset","type":3,"value":"pending-role"}`)
 	require.NoError(t, AdminGatekeepHandler(event))
-	event, _ = newAdminBirthdayCommandEvent(t, "gatekeep-message", `{"name":"system","type":3,"value":"conditional"},{"name":"reset","type":3,"value":"reset"}`)
+	event, response := newAdminBirthdayCommandEvent(t, "gatekeep-message", `{"name":"system","type":3,"value":"conditional"},{"name":"reset","type":3,"value":"reset"}`)
+	require.NoError(t, AdminGatekeepMessageHandler(event))
+	require.Contains(t, response.message.Content, "Settings → Gatekeep → Conditional")
+	event, _ = newAdminBirthdayCommandEvent(t, "gatekeep-message", `{"name":"reset","type":3,"value":"reset"}`)
 	require.NoError(t, AdminGatekeepMessageHandler(event))
 	event, _ = newAdminBirthdayCommandEvent(t, "gatekeep", `{"name":"select","type":3,"value":"manual"}`)
 	require.NoError(t, AdminGatekeepHandler(event))
@@ -109,21 +112,19 @@ func TestGatekeepCommandAuditTargets(t *testing.T) {
 	var entries []model.AuditLogEntry
 	require.NoError(t, model.DB.Order("id").Find(&entries, "guild_id = ?", guild).Error)
 	require.Len(t, entries, 3)
-	for i, want := range []struct{ system, operation string }{{"manual", "configuration"}, {"conditional", "message"}, {"manual", "selection"}} {
+	for i, want := range []struct{ system, operation string }{{"manual", "configuration"}, {"manual", "message"}, {"manual", "selection"}} {
 		var details map[string]any
 		require.NoError(t, json.Unmarshal([]byte(entries[i].Details), &details))
 		require.Equal(t, want.system, details["system"])
 		require.Equal(t, want.operation, details["operation"])
-		if want.system == "conditional" {
-			require.Equal(t, []any{map[string]any{"id": rules[0].ID, "name": rules[0].Name}}, details["rules"])
-		}
 	}
 	settings, err = model.GetGuildSettings(guild)
 	require.NoError(t, err)
 	require.Equal(t, snowflake.ID(99), settings.ModeratorChannel)
-	require.Equal(t, "manual", settings.GatekeepApprovedMessage)
+	require.Equal(t, "Welcome to the server, {{User.Mention}}!", settings.GatekeepApprovedMessage)
 	got, _, err := store.Config(guild, model.GatekeepConditional)
 	require.NoError(t, err)
 	require.Equal(t, conditional.PendingRole, got.PendingRole)
 	require.Equal(t, conditional.ApprovedRole, got.ApprovedRole)
+	require.Equal(t, conditional.ApprovedMessage, got.ApprovedMessage)
 }

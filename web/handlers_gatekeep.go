@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/snowflake/v2"
@@ -29,11 +31,12 @@ func gatekeepPanelData(guild snowflake.ID, system model.GatekeepSystem, roles []
 		GuildID: guild.String(), System: system, Roles: roles, Revision: config.Revision,
 		PendingRole: idStr(config.PendingRole), ApprovedRole: idStr(config.ApprovedRole), AddPendingRoleOnJoin: config.AddPendingOnJoin,
 		ApprovedMessage: config.ApprovedMessage, ApprovedMessageV2: config.ApprovedMessageV2, ApprovedMessageV2Json: config.ApprovedMessageV2JSON,
+		PendingMessageChannel: idStr(config.PendingMessageChannel), PendingMessage: config.PendingMessage,
 		Placeholders: utils.MessageTemplatePlaceholders,
 	}
 }
 
-func loadGatekeepData(settings model.GuildSettings, roles []components.RoleInfo) (partials.GatekeepData, error) {
+func loadGatekeepData(settings model.GuildSettings, roles []components.RoleInfo, channels []components.ChannelGroup) (partials.GatekeepData, error) {
 	store := model.GatekeepStore{DB: model.DB}
 	manual, _, err := store.Config(settings.GuildID, model.GatekeepManual)
 	if err != nil {
@@ -45,6 +48,7 @@ func loadGatekeepData(settings model.GuildSettings, roles []components.RoleInfo)
 	}
 	conditionalPanel := gatekeepPanelData(settings.GuildID, model.GatekeepConditional, roles, conditional)
 	conditionalPanel.Rules = rules
+	conditionalPanel.Channels = channels
 	return partials.GatekeepData{
 		Master:      gatekeepMasterData(settings),
 		Manual:      gatekeepPanelData(settings.GuildID, model.GatekeepManual, roles, manual),
@@ -153,9 +157,15 @@ func saveGatekeepPanel(w http.ResponseWriter, r *http.Request, client *bot.Clien
 	data.PendingRole = r.PostForm.Get(prefix + "pending_role")
 	data.ApprovedRole = r.PostForm.Get(prefix + "approved_role")
 	data.AddPendingRoleOnJoin = system == model.GatekeepManual && r.PostForm.Get("add_pending_role_on_join") == "true"
-	data.ApprovedMessage = r.PostForm.Get(prefix + "approved_message")
-	data.ApprovedMessageV2 = r.PostForm.Get(prefix+"approved_message_v2") == "true"
-	data.ApprovedMessageV2Json = r.PostForm.Get(prefix + "approved_message_v2_json")
+	if system == model.GatekeepConditional {
+		data.Channels = guildChannels(client, settings.GuildID)
+		data.PendingMessageChannel = r.PostForm.Get("conditional_pending_message_channel")
+		data.PendingMessage = strings.TrimSpace(r.PostForm.Get("conditional_pending_message"))
+	} else {
+		data.ApprovedMessage = r.PostForm.Get("approved_message")
+		data.ApprovedMessageV2 = r.PostForm.Get("approved_message_v2") == "true"
+		data.ApprovedMessageV2Json = r.PostForm.Get("approved_message_v2_json")
+	}
 	fail := func(status int, message string) {
 		data.SaveError = message
 		renderSafeStatus(w, r, status, partials.GatekeepPanel(data))
@@ -196,23 +206,46 @@ func saveGatekeepPanel(w http.ResponseWriter, r *http.Request, client *bot.Clien
 		fail(http.StatusUnprocessableEntity, "Invalid approved role.")
 		return
 	}
-	config := model.GatekeepConfig{Revision: revision, AddPendingOnJoin: data.AddPendingRoleOnJoin, GatekeepConfiguration: model.GatekeepConfiguration{
-		PendingRole: pending, ApprovedRole: approved, ApprovedMessage: data.ApprovedMessage, ApprovedMessageV2: data.ApprovedMessageV2,
-	}}
-	if data.ApprovedMessageV2 {
-		config.ApprovedMessageV2JSON, err = validateAndCompactV2JSON(data.ApprovedMessageV2Json)
-		if err != nil {
-			fail(http.StatusUnprocessableEntity, "Approval message: "+err.Error())
+	config := current
+	config.PendingRole, config.ApprovedRole = pending, approved
+	config.AddPendingOnJoin = data.AddPendingRoleOnJoin
+	if system == model.GatekeepConditional {
+		channel, err := parseSnowflakeOrZero(data.PendingMessageChannel)
+		if err != nil || channel == 0 && data.PendingMessage != "" {
+			fail(http.StatusUnprocessableEntity, "Choose a channel for the pending member message.")
 			return
 		}
-	} else {
-		config.ApprovedMessageV2JSON = preserveV2Json(data.ApprovedMessageV2Json)
-	}
-	if system == model.GatekeepConditional {
+		if channel != 0 {
+			cached, exists := client.Caches.Channel(channel)
+			if !exists || cached.GuildID() != settings.GuildID || !components.IsTextChannel(cached.Type()) {
+				fail(http.StatusUnprocessableEntity, "Choose a text channel from this server.")
+				return
+			}
+		}
+		if utf8.RuneCountInString(data.PendingMessage) > gatekeep.MaxPendingMessageLength {
+			fail(http.StatusUnprocessableEntity, "The pending member message must be 2,000 characters or fewer.")
+			return
+		}
+		if _, err := gatekeep.RenderPendingMessage(data.PendingMessage, utils.MessageTemplateData{}); err != nil {
+			fail(http.StatusUnprocessableEntity, "The pending member message contains an invalid template.")
+			return
+		}
+		config.GatekeepPendingNotice = model.GatekeepPendingNotice{PendingMessageChannel: channel, PendingMessage: data.PendingMessage}
 		active := settings.GatekeepEnabled && settings.GatekeepSystem == system
 		if err := gatekeep.ValidateConditionalRoles(r.Context(), client.Rest, client.ID(), settings.GuildID, config.GatekeepConfiguration, active); err != nil {
 			fail(http.StatusUnprocessableEntity, err.Error())
 			return
+		}
+	} else {
+		config.ApprovedMessage, config.ApprovedMessageV2 = data.ApprovedMessage, data.ApprovedMessageV2
+		if data.ApprovedMessageV2 {
+			config.ApprovedMessageV2JSON, err = validateAndCompactV2JSON(data.ApprovedMessageV2Json)
+			if err != nil {
+				fail(http.StatusUnprocessableEntity, "Approval message: "+err.Error())
+				return
+			}
+		} else {
+			config.ApprovedMessageV2JSON = preserveV2Json(data.ApprovedMessageV2Json)
 		}
 	}
 	if err := gatekeep.SaveConfiguration(store, settings.GuildID, system, config, savedRules); err != nil {
@@ -222,13 +255,18 @@ func saveGatekeepPanel(w http.ResponseWriter, r *http.Request, client *bot.Clien
 	fields := gatekeep.SettingsAuditFields(system, rules)
 	fields["operation"] = "configuration"
 	fields["pending_role"], fields["approved_role"] = idStr(pending), idStr(approved)
-	fields["add_pending_role_on_join"], fields["approved_message_v2"] = config.AddPendingOnJoin, config.ApprovedMessageV2
+	if system == model.GatekeepConditional {
+		fields["pending_message_channel"] = idStr(config.PendingMessageChannel)
+		fields["pending_message_configured"] = config.PendingMessage != ""
+	} else {
+		fields["add_pending_role_on_join"], fields["approved_message_v2"] = config.AddPendingOnJoin, config.ApprovedMessageV2
+	}
 	logSettingsUpdate(sessionFromContext(r.Context()), settings.GuildID, "gatekeep", fields)
 	config.Revision++
-	data = gatekeepPanelData(settings.GuildID, system, data.Roles, config)
-	data.Rules = rules
-	data.SaveSuccess = true
-	renderSafe(w, r, partials.GatekeepPanel(data))
+	saved := gatekeepPanelData(settings.GuildID, system, data.Roles, config)
+	saved.Channels, saved.Rules = data.Channels, rules
+	saved.SaveSuccess = true
+	renderSafe(w, r, partials.GatekeepPanel(saved))
 }
 
 func gatekeepSaveError(err error) string {

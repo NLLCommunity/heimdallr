@@ -49,7 +49,9 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 	result, err := service.Approve(e.Ctx, guild, member.User.ID, target, admission.ApprovalActor{Moderator: e.User()})
 	response := "User has been approved!"
 	switch {
-	case errors.Is(err, admission.ErrGatekeepDisabled), errors.Is(err, admission.ErrConflictingSystem), errors.Is(err, admission.ErrAmbiguousReview):
+	case errors.Is(err, admission.ErrGatekeepDisabled):
+		response = "Gatekeep is disabled in this server."
+	case errors.Is(err, admission.ErrConflictingSystem), errors.Is(err, admission.ErrAmbiguousReview):
 		response = err.Error()
 	case err != nil:
 		response = "Gatekeep could not finish processing the approval. Check the member's roles before retrying."

@@ -35,7 +35,7 @@ func (s Service) Join(ctx context.Context, guild discord.Guild, member discord.M
 				return nil
 			}
 			if joined.Equal(existing.JoinedAt) {
-				return s.recoverJoin(ctx, settings.ModeratorChannel, *existing)
+				return s.recoverJoin(ctx, guild, settings.ModeratorChannel, *existing)
 			}
 		}
 		switch system {
@@ -46,20 +46,20 @@ func (s Service) Join(ctx context.Context, guild discord.Guild, member discord.M
 		case model.GatekeepConditional:
 			return s.conditionalJoin(ctx, guild, member, payload, settings, config, rules)
 		}
-		return s.manualJoin(ctx, guild.ID, member, settings.ModeratorChannel, config)
+		return s.manualJoin(ctx, guild, member, settings.ModeratorChannel, config)
 	})
 }
 
-func (s Service) manualJoin(ctx context.Context, guild snowflake.ID, member discord.Member, channel snowflake.ID, config model.GatekeepConfig) error {
+func (s Service) manualJoin(ctx context.Context, guild discord.Guild, member discord.Member, channel snowflake.ID, config model.GatekeepConfig) error {
 	observedAt := time.Now().UTC()
 	if member.JoinedAt == nil && s.Members != nil {
 		lookup, cancel := context.WithTimeout(ctx, joinLookupTimeout)
 		defer cancel()
-		if actual, err := s.Members.Member(lookup, guild, member.User.ID); err == nil && actual != nil && actual.User.ID == member.User.ID {
+		if actual, err := s.Members.Member(lookup, guild.ID, member.User.ID); err == nil && actual != nil && actual.User.ID == member.User.ID {
 			member.JoinedAt = actual.JoinedAt
 		}
 	}
-	initial := newAdmission(guild, member, model.GatekeepManual, config)
+	initial := newAdmission(guild.ID, member, model.GatekeepManual, config)
 	initial.ObservedAt = observedAt
 	record, started, err := s.Store.StartAdmission(initial)
 	if err != nil {
@@ -67,12 +67,12 @@ func (s Service) manualJoin(ctx context.Context, guild snowflake.ID, member disc
 	}
 	if !started {
 		if membershipTime(member).Equal(record.JoinedAt) {
-			return s.recoverJoin(ctx, channel, record)
+			return s.recoverJoin(ctx, guild, channel, record)
 		}
 		return nil
 	}
 	if !hasRole(member, config.PendingRole) {
-		if err := s.Discord.AddRole(ctx, guild, member.User.ID, config.PendingRole, "Gatekeep manual review"); err != nil {
+		if err := s.Discord.AddRole(ctx, guild.ID, member.User.ID, config.PendingRole, "Gatekeep manual review"); err != nil {
 			record.Status = model.AdmissionReview
 			record.OperationalError = "could not assign the pending role"
 			if storeErr := s.Store.UpdateAdmission(record); storeErr != nil {
@@ -106,7 +106,7 @@ func (s Service) conditionalJoin(ctx context.Context, guild discord.Guild, membe
 	}
 	if !started {
 		if membershipTime(member).Equal(record.JoinedAt) {
-			return s.recoverJoin(ctx, settings.ModeratorChannel, record)
+			return s.recoverJoin(ctx, guild, settings.ModeratorChannel, record)
 		}
 		return nil
 	}
@@ -129,10 +129,7 @@ func (s Service) conditionalJoin(ctx context.Context, guild discord.Guild, membe
 			return err
 		}
 		if approval.Roles.Err == nil {
-			if errors.Is(approval.Welcome.Err, ErrWelcomeUnset) {
-				return nil
-			}
-			return approval.Welcome.Err
+			return nil
 		}
 		current, err := s.Store.Admission(guild.ID, member.User.ID)
 		if err != nil {
@@ -141,12 +138,12 @@ func (s Service) conditionalJoin(ctx context.Context, guild discord.Guild, membe
 		if current == nil {
 			return model.ErrGatekeepAdmissionChanged
 		}
-		return errors.Join(approval.Roles.Err, s.assignReview(ctx, settings.ModeratorChannel, member, *current))
+		return errors.Join(approval.Roles.Err, s.assignReview(ctx, guild, settings.ModeratorChannel, member, *current))
 	}
-	return s.assignReview(ctx, settings.ModeratorChannel, member, record)
+	return s.assignReview(ctx, guild, settings.ModeratorChannel, member, record)
 }
 
-func (s Service) assignReview(ctx context.Context, channel snowflake.ID, member discord.Member, record model.GatekeepAdmission) error {
+func (s Service) assignReview(ctx context.Context, guild discord.Guild, channel snowflake.ID, member discord.Member, record model.GatekeepAdmission) error {
 	record.Status = model.AdmissionAssigningReview
 	if err := s.Store.UpdateAdmission(record); err != nil {
 		return err
@@ -166,18 +163,15 @@ func (s Service) assignReview(ctx context.Context, channel snowflake.ID, member 
 	if err := s.Store.UpdateAdmission(record); err != nil {
 		return errors.Join(roleErr, err)
 	}
-	return errors.Join(roleErr, s.notifyReview(ctx, channel, record))
+	return errors.Join(roleErr, s.notifyReviewMessages(ctx, guild, channel, record, roleErr == nil))
 }
 
-func (s Service) recoverJoin(ctx context.Context, channel snowflake.ID, record model.GatekeepAdmission) error {
+func (s Service) recoverJoin(ctx context.Context, guild discord.Guild, channel snowflake.ID, record model.GatekeepAdmission) error {
 	switch record.Status {
 	case model.AdmissionReview:
-		if record.System == model.GatekeepConditional || record.VotekickVoteID != 0 {
-			return s.notifyReview(ctx, channel, record)
-		}
-		return nil
+		return s.notifyReviewMessages(ctx, guild, channel, record, true)
 	case model.AdmissionApproved:
-		if record.WelcomeMessage == model.NotificationAttempted {
+		if record.System == model.GatekeepManual && record.WelcomeMessage == model.NotificationAttempted {
 			return ErrWelcomeDeliveryUncertain
 		}
 		return nil
@@ -189,7 +183,7 @@ func (s Service) recoverJoin(ctx context.Context, channel snowflake.ID, record m
 	if s.Members != nil {
 		current, err := s.Members.Member(ctx, record.GuildID, record.UserID)
 		if err == nil && current != nil && current.User.ID == record.UserID {
-			if time := membershipTime(*current); time.IsZero() || time.Equal(record.JoinedAt) {
+			if joined := membershipTime(*current); joined.IsZero() || sameDiscordJoinTime(joined, record.JoinedAt) {
 				member = *current
 			}
 		}
@@ -208,7 +202,7 @@ func (s Service) recoverJoin(ctx context.Context, channel snowflake.ID, record m
 		}
 	}
 	if record.Status == model.AdmissionReview && (record.System == model.GatekeepConditional || record.VotekickVoteID != 0) {
-		return s.notifyReview(ctx, channel, record)
+		return s.notifyReviewMessages(ctx, guild, channel, record, hasRole(member, record.PendingRole))
 	}
 	if record.OperationalError != "" {
 		return errors.New(record.OperationalError)

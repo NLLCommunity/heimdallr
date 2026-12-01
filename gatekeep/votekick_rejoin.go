@@ -73,7 +73,7 @@ func (s Service) joinVotekickRejoin(ctx context.Context, guildID snowflake.ID, m
 		if current == nil || current.User.ID != member.User.ID || (current.GuildID != 0 && current.GuildID != guildID) {
 			return true, errors.New("could not verify the returning member")
 		}
-		if !joined.IsZero() && !joined.Equal(membershipTime(*current)) {
+		if !joined.IsZero() && !sameDiscordJoinTime(joined, membershipTime(*current)) {
 			return true, nil
 		}
 		member = *current
@@ -94,7 +94,7 @@ func (s Service) joinVotekickRejoin(ctx context.Context, guildID snowflake.ID, m
 		return true, err
 	}
 	if record.Status == model.AdmissionApproving || record.Status == model.AdmissionApproved {
-		return true, s.recoverJoin(ctx, settings.ModeratorChannel, record)
+		return true, s.recoverJoin(ctx, discord.Guild{ID: guildID}, settings.ModeratorChannel, record)
 	}
 	return true, s.assignVotekickReview(ctx, settings.ModeratorChannel, member, record)
 }

@@ -59,6 +59,7 @@ type AdmissionStore interface {
 	ScheduleVotekickRejoin(model.VotekickRejoinHold, *time.Time) error
 	StartAdmission(model.GatekeepAdmission) (model.GatekeepAdmission, bool, error)
 	UpdateAdmission(model.GatekeepAdmission) error
+	ChangePendingMemberMessage(model.GatekeepAdmission, model.GatekeepNotificationStatus, model.GatekeepNotificationStatus) (bool, error)
 	DeleteAdmission(snowflake.ID, snowflake.ID, time.Time) error
 }
 
@@ -88,7 +89,7 @@ type ApprovalResult struct {
 }
 
 var (
-	ErrGatekeepDisabled  = errors.New("Gatekeep is disabled in this server")
+	ErrGatekeepDisabled  = errors.New("this server has Gatekeep disabled")
 	ErrConflictingSystem = errors.New("the chosen system conflicts with the member's review")
 )
 
@@ -113,7 +114,7 @@ func (s Service) Approve(ctx context.Context, guild discord.Guild, user snowflak
 			return err
 		}
 		joined := membershipTime(*member)
-		if record != nil {
+		if record != nil && !sameDiscordJoinTime(joined, record.JoinedAt) {
 			if joined.Before(record.JoinedAt) {
 				return model.ErrGatekeepAdmissionChanged
 			}
@@ -170,7 +171,7 @@ func newAdmission(guild snowflake.ID, member discord.Member, system model.Gateke
 	return model.GatekeepAdmission{
 		GuildID: guild, UserID: member.User.ID, JoinedAt: membershipTime(member),
 		System: system, PolicyRevision: config.Revision, GatekeepConfiguration: config.GatekeepConfiguration,
-		Status: model.AdmissionProcessing,
+		GatekeepPendingNotice: config.GatekeepPendingNotice, Status: model.AdmissionProcessing,
 	}
 }
 
@@ -188,9 +189,11 @@ func (s Service) approveLocked(ctx context.Context, guild discord.Guild, member 
 	result.OperationalError = record.OperationalError
 	if record.Status == model.AdmissionApproved && (actor.Automatic || approvalRolesPresent(member, record.GatekeepConfiguration)) {
 		result.AlreadyApproved = true
-		result.Welcome.State = record.WelcomeMessage
-		if record.WelcomeMessage == model.NotificationAttempted {
-			result.Welcome.Err = ErrWelcomeDeliveryUncertain
+		if record.System == model.GatekeepManual {
+			result.Welcome.State = record.WelcomeMessage
+			if record.WelcomeMessage == model.NotificationAttempted {
+				result.Welcome.Err = ErrWelcomeDeliveryUncertain
+			}
 		}
 		return result, nil
 	}
@@ -240,6 +243,9 @@ func (s Service) approveLocked(ctx context.Context, guild discord.Guild, member 
 
 	record.Status = model.AdmissionApproved
 	record.OperationalError = ""
+	if record.System == model.GatekeepConditional {
+		return result, s.Store.UpdateAdmission(record)
+	}
 	if record.WelcomeMessage != "" {
 		result.Welcome.State = record.WelcomeMessage
 		return result, s.Store.UpdateAdmission(record)
@@ -272,6 +278,11 @@ func membershipTime(member discord.Member) time.Time {
 		return time.Time{}
 	}
 	return member.JoinedAt.UTC()
+}
+
+// Discord REST can truncate join times that the gateway sends with microsecond precision.
+func sameDiscordJoinTime(first, second time.Time) bool {
+	return first.Equal(second) || first.Truncate(time.Millisecond).Equal(second) || first.Equal(second.Truncate(time.Millisecond))
 }
 
 func hasRole(member discord.Member, role snowflake.ID) bool {

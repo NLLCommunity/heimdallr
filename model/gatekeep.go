@@ -33,6 +33,12 @@ type GatekeepConditionalSettings struct {
 	GuildID               snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
 	Revision              uint64       `gorm:"not null"`
 	GatekeepConfiguration `gorm:"embedded"`
+	GatekeepPendingNotice `gorm:"embedded"`
+}
+
+type GatekeepPendingNotice struct {
+	PendingMessageChannel snowflake.ID
+	PendingMessage        string
 }
 
 type GatekeepConfiguration struct {
@@ -55,6 +61,7 @@ type GatekeepRule struct {
 // GatekeepConfig is the editable configuration for one explicitly targeted system.
 type GatekeepConfig struct {
 	GatekeepConfiguration
+	GatekeepPendingNotice
 	AddPendingOnJoin bool
 	Revision         uint64
 }
@@ -64,7 +71,7 @@ func (c GatekeepConfiguration) HasDistinctRoles(guildID snowflake.ID) bool {
 		c.PendingRole != guildID && c.ApprovedRole != guildID
 }
 
-var ErrGatekeepStale = errors.New("Gatekeep settings have changed; reopen the editor and try again")
+var ErrGatekeepStale = errors.New("the Gatekeep settings have changed; reopen the editor and try again")
 
 type GatekeepStore struct{ DB *gorm.DB }
 
@@ -136,7 +143,7 @@ func gatekeepConfig(tx *gorm.DB, settings GuildSettings, system GatekeepSystem) 
 		}
 		var rules []GatekeepRule
 		err := tx.Where("guild_id = ?", settings.GuildID).Order("position").Find(&rules).Error
-		return GatekeepConfig{GatekeepConfiguration: conditional.GatekeepConfiguration, Revision: conditional.Revision}, rules, err
+		return GatekeepConfig{GatekeepConfiguration: conditional.GatekeepConfiguration, GatekeepPendingNotice: conditional.GatekeepPendingNotice, Revision: conditional.Revision}, rules, err
 	default:
 		return GatekeepConfig{}, nil, fmt.Errorf("invalid Gatekeep configuration target %q", system)
 	}
@@ -204,7 +211,10 @@ func (s GatekeepStore) SaveConfig(guildID snowflake.ID, target GatekeepSystem, c
 		if settings.GatekeepEnabled && settings.GatekeepSystem == GatekeepConditional && !config.HasDistinctRoles(guildID) {
 			return errors.New("conditional Gatekeep requires distinct pending and approved roles")
 		}
-		row := GatekeepConditionalSettings{GuildID: guildID, Revision: config.Revision + 1, GatekeepConfiguration: config.GatekeepConfiguration}
+		row := GatekeepConditionalSettings{
+			GuildID: guildID, Revision: config.Revision + 1, GatekeepConfiguration: config.GatekeepConfiguration,
+			GatekeepPendingNotice: config.GatekeepPendingNotice,
+		}
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil || rules == nil {
 			return err
 		}

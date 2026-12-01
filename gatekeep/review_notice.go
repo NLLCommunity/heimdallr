@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	ErrReviewChannel            = errors.New("Gatekeep review is pending, but no moderator channel is configured")
+	ErrReviewChannel            = errors.New("review is pending, but no moderator channel is configured for Gatekeep")
 	ErrReviewDeliveryUncertain  = errors.New("delivery of the previous Gatekeep review notification could not be confirmed")
 	ErrWelcomeDeliveryUncertain = errors.New("delivery of the previous Gatekeep welcome could not be confirmed")
 )

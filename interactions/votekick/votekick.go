@@ -115,7 +115,7 @@ func (s service) start(ctx context.Context, settings *model.GuildSettings, chann
 		WithContentf("Opening a votekick for <@%s>…", targetID).
 		WithAllowedMentions(&discord.AllowedMentions{}), rest.WithCtx(ctx))
 	if err == nil && (message == nil || message.ID == 0) {
-		err = errors.New("Discord returned no vote message ID")
+		err = errors.New("no vote message ID returned by Discord")
 	}
 	if err == nil {
 		openedAt := time.Now().UTC()
