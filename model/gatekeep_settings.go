@@ -30,22 +30,14 @@ type ManualGatekeepSettings struct {
 }
 
 func GetGatekeepSettings(guildID snowflake.ID) (GatekeepSettings, error) {
-	return getGatekeepSettings(DB, guildID)
-}
-
-func getGatekeepSettings(db *gorm.DB, guildID snowflake.ID) (GatekeepSettings, error) {
 	var settings GatekeepSettings
-	err := db.Find(&settings, "guild_id = ?", guildID).Error
+	err := DB.Find(&settings, "guild_id = ?", guildID).Error
 	return settings, err
 }
 
 func GetManualGatekeepSettings(guildID snowflake.ID) (ManualGatekeepSettings, error) {
-	return getManualGatekeepSettings(DB, guildID)
-}
-
-func getManualGatekeepSettings(db *gorm.DB, guildID snowflake.ID) (ManualGatekeepSettings, error) {
 	var settings ManualGatekeepSettings
-	err := db.Find(&settings, "guild_id = ?", guildID).Error
+	err := DB.Find(&settings, "guild_id = ?", guildID).Error
 	return settings, err
 }
 
@@ -54,13 +46,10 @@ func GetGatekeepConfiguration(guildID snowflake.ID) (GatekeepSettings, ManualGat
 	var shared GatekeepSettings
 	var manual ManualGatekeepSettings
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		var err error
-		shared, err = getGatekeepSettings(tx, guildID)
-		if err != nil {
+		if err := tx.Find(&shared, "guild_id = ?", guildID).Error; err != nil {
 			return err
 		}
-		manual, err = getManualGatekeepSettings(tx, guildID)
-		return err
+		return tx.Find(&manual, "guild_id = ?", guildID).Error
 	})
 	return shared, manual, err
 }

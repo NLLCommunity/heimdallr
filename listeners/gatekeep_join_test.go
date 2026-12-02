@@ -1,4 +1,4 @@
-package gatekeep
+package listeners
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 	"github.com/NLLCommunity/heimdallr/model"
 )
 
-func TestResolveJoinMethod(t *testing.T) {
+func TestResolveGatekeepJoinMethod(t *testing.T) {
 	tests := []struct {
 		name          string
 		shared        model.GatekeepSettings
@@ -42,14 +42,14 @@ func TestResolveJoinMethod(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			method, err := ResolveJoinMethod(tt.shared, model.ManualGatekeepSettings{AddPendingRoleOnJoin: tt.assignPending})
+			method, err := resolveGatekeepJoinMethod(tt.shared, model.ManualGatekeepSettings{AddPendingRoleOnJoin: tt.assignPending})
 			if tt.wantError {
 				require.Error(t, err)
 				require.Nil(t, method)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tt.wantRole, method.DecideJoin(discord.Member{}).PendingRole)
+			require.Equal(t, tt.wantRole, method.decideJoin(discord.Member{}).pendingRole)
 		})
 	}
 }

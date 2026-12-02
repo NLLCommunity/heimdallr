@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/disgoorg/snowflake/v2"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -27,58 +28,30 @@ func TestInitDBMigratesLegacyGatekeepSettings(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, legacyConn.Close())
 
-	before := DB
-	t.Cleanup(func() { DB = before })
-	open := func() *gorm.DB {
-		t.Helper()
-		db, err := InitDB(path)
+	openGatekeepTestDB(t, path)
+	shared, manual, err := GetGatekeepConfiguration(1)
+	require.NoError(t, err)
+	require.Equal(t, GatekeepSettings{
+		GuildID: 1, Method: GatekeepManual, Enabled: true, PendingRole: 20, ApprovedRole: 30,
+	}, shared)
+	require.Equal(t, ManualGatekeepSettings{
+		GuildID:               1,
+		AddPendingRoleOnJoin:  true,
+		ApprovedMessage:       "Welcome, {{User.Mention}}!",
+		ApprovedMessageV2:     true,
+		ApprovedMessageV2JSON: payload,
+	}, manual)
+	for _, id := range []snowflake.ID{2, 3} {
+		shared, manual, err := GetGatekeepConfiguration(id)
 		require.NoError(t, err)
-		conn, err := db.DB()
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, conn.Close()) })
-		return db
-	}
-	db := open()
-
-	var shared struct {
-		Enabled      bool
-		Method       string
-		PendingRole  uint64
-		ApprovedRole uint64
-	}
-	var manual struct {
-		AddPendingRoleOnJoin  bool
-		ApprovedMessage       string
-		ApprovedMessageV2     bool
-		ApprovedMessageV2JSON string
-	}
-	require.NoError(t, db.Table("gatekeep_settings").Where("guild_id = 1").Take(&shared).Error)
-	require.NoError(t, db.Table("manual_gatekeep_settings").Where("guild_id = 1").Take(&manual).Error)
-	require.True(t, shared.Enabled)
-	require.Equal(t, "manual", shared.Method)
-	require.EqualValues(t, 20, shared.PendingRole)
-	require.EqualValues(t, 30, shared.ApprovedRole)
-	require.True(t, manual.AddPendingRoleOnJoin)
-	require.Equal(t, "Welcome, {{User.Mention}}!", manual.ApprovedMessage)
-	require.True(t, manual.ApprovedMessageV2)
-	require.Equal(t, payload, manual.ApprovedMessageV2JSON)
-	for _, id := range []int{2, 3} {
-		require.NoError(t, db.Table("gatekeep_settings").Where("guild_id = ?", id).Take(&shared).Error)
-		require.NoError(t, db.Table("manual_gatekeep_settings").Where("guild_id = ?", id).Take(&manual).Error)
-		require.False(t, shared.Enabled)
-		require.Zero(t, shared.PendingRole)
-		require.Zero(t, shared.ApprovedRole)
-		require.False(t, manual.AddPendingRoleOnJoin)
-		require.Empty(t, manual.ApprovedMessage)
-		require.False(t, manual.ApprovedMessageV2)
-		require.Empty(t, manual.ApprovedMessageV2JSON)
+		require.Equal(t, GatekeepSettings{GuildID: id, Method: GatekeepManual}, shared)
+		require.Equal(t, ManualGatekeepSettings{GuildID: id}, manual)
 	}
 
-	require.NoError(t, db.Exec(`UPDATE gatekeep_settings SET pending_role = 0 WHERE guild_id = 1`).Error)
-	require.NoError(t, db.Exec(`UPDATE manual_gatekeep_settings SET approved_message = '' WHERE guild_id = 1`).Error)
-	db = open()
-	require.NoError(t, db.Table("gatekeep_settings").Where("guild_id = 1").Take(&shared).Error)
-	require.NoError(t, db.Table("manual_gatekeep_settings").Where("guild_id = 1").Take(&manual).Error)
+	require.NoError(t, UpdateGatekeepSettings(1, map[string]any{"pending_role": 0}, map[string]any{"approved_message": ""}))
+	db := openGatekeepTestDB(t, path)
+	shared, manual, err = GetGatekeepConfiguration(1)
+	require.NoError(t, err)
 	require.Zero(t, shared.PendingRole)
 	require.Empty(t, manual.ApprovedMessage)
 
@@ -88,24 +61,14 @@ func TestInitDBMigratesLegacyGatekeepSettings(t *testing.T) {
 }
 
 func TestUpdateGatekeepSettingsUsesTargetedAtomicWrites(t *testing.T) {
-	originalDB := DB
-	db, err := InitDB(filepath.Join(t.TempDir(), "fresh.db"))
-	require.NoError(t, err)
-	conn, err := db.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		DB = originalDB
-		require.NoError(t, conn.Close())
-	})
+	db := openGatekeepTestDB(t, filepath.Join(t.TempDir(), "fresh.db"))
 
 	const guildID = 10
 	require.False(t, db.Migrator().HasColumn("guild_settings", "gatekeep_enabled"))
 	shared, manual, err := GetGatekeepConfiguration(guildID)
 	require.NoError(t, err)
-	require.Empty(t, shared.Method)
-	require.False(t, shared.Enabled)
-	require.Zero(t, shared.PendingRole)
-	require.False(t, manual.AddPendingRoleOnJoin)
+	require.Equal(t, GatekeepSettings{}, shared)
+	require.Equal(t, ManualGatekeepSettings{}, manual)
 
 	guild, err := GetGuildSettings(guildID)
 	require.NoError(t, err)
@@ -137,4 +100,18 @@ func TestUpdateGatekeepSettingsUsesTargetedAtomicWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, shared.PendingRole)
 	require.Equal(t, "Welcome!", manual.ApprovedMessage)
+}
+
+func openGatekeepTestDB(t *testing.T, path string) *gorm.DB {
+	t.Helper()
+	originalDB := DB
+	db, err := InitDB(path)
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		DB = originalDB
+		require.NoError(t, conn.Close())
+	})
+	return db
 }
