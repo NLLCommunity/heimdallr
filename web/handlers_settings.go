@@ -199,6 +199,11 @@ func handleDashboard(client *bot.Client) http.HandlerFunc {
 			http.Error(w, "failed to load settings", http.StatusInternalServerError)
 			return
 		}
+		gatekeep, manual, err := model.GetGatekeepConfiguration(guildID)
+		if err != nil {
+			http.Error(w, "failed to load gatekeep settings", http.StatusInternalServerError)
+			return
+		}
 
 		ms, err := model.GetModmailSettings(guildID)
 		if err != nil {
@@ -218,13 +223,13 @@ func handleDashboard(client *bot.Client) http.HandlerFunc {
 			IsPostMod: true,
 		}
 
-		allSections := allSettingsSections(guildIDStr, settings, ms, channels, roles)
+		allSections := allSettingsSections(guildIDStr, settings, ms, gatekeepSettingsData(guildIDStr, gatekeep, manual, roles), channels, roles)
 		renderSafe(w, r, pages.Dashboard(nav, guildIDStr, allSections))
 	}
 }
 
 // allSettingsSections renders all 7 settings sections as a single component.
-func allSettingsSections(guildID string, settings *model.GuildSettings, ms *model.ModmailSettings, channels []components.ChannelGroup, roles []components.RoleInfo) templ.Component {
+func allSettingsSections(guildID string, settings *model.GuildSettings, ms *model.ModmailSettings, gatekeep partials.GatekeepData, channels []components.ChannelGroup, roles []components.RoleInfo) templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 		if err := partials.SettingsModChannel(partials.ModChannelData{
 			GuildID:          guildID,
@@ -241,18 +246,7 @@ func allSettingsSections(guildID string, settings *model.GuildSettings, ms *mode
 		}).Render(ctx, w); err != nil {
 			return err
 		}
-		if err := partials.SettingsGatekeep(partials.GatekeepData{
-			GuildID:               guildID,
-			Enabled:               settings.GatekeepEnabled,
-			PendingRole:           idStr(settings.GatekeepPendingRole),
-			ApprovedRole:          idStr(settings.GatekeepApprovedRole),
-			AddPendingRoleOnJoin:  settings.GatekeepAddPendingRoleOnJoin,
-			ApprovedMessage:       settings.GatekeepApprovedMessage,
-			ApprovedMessageV2:     settings.GatekeepApprovedMessageV2,
-			ApprovedMessageV2Json: settings.GatekeepApprovedMessageV2Json,
-			Roles:                 roles,
-			Placeholders:          utils.MessageTemplatePlaceholders,
-		}).Render(ctx, w); err != nil {
+		if err := partials.SettingsGatekeep(gatekeep).Render(ctx, w); err != nil {
 			return err
 		}
 		if err := partials.SettingsJoinLeave(partials.JoinLeaveData{
@@ -691,6 +685,21 @@ func handleSaveModmail(client *bot.Client) http.HandlerFunc {
 	}
 }
 
+func gatekeepSettingsData(guildID string, shared model.GatekeepSettings, manual model.ManualGatekeepSettings, roles []components.RoleInfo) partials.GatekeepData {
+	return partials.GatekeepData{
+		GuildID:               guildID,
+		Enabled:               shared.Enabled,
+		PendingRole:           idStr(shared.PendingRole),
+		ApprovedRole:          idStr(shared.ApprovedRole),
+		AddPendingRoleOnJoin:  manual.AddPendingRoleOnJoin,
+		ApprovedMessage:       manual.ApprovedMessage,
+		ApprovedMessageV2:     manual.ApprovedMessageV2,
+		ApprovedMessageV2Json: manual.ApprovedMessageV2JSON,
+		Roles:                 roles,
+		Placeholders:          utils.MessageTemplatePlaceholders,
+	}
+}
+
 func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		guildIDStr := r.PathValue("id")
@@ -703,7 +712,7 @@ func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 			http.Error(w, "invalid form data", http.StatusBadRequest)
 			return
 		}
-		settings, err := model.GetGuildSettings(guildID)
+		shared, manual, err := model.GetGatekeepConfiguration(guildID)
 		if err != nil {
 			renderSafe(w, r, partials.SettingsGatekeep(partials.GatekeepData{
 				GuildID: guildIDStr, SaveError: "Failed to load settings.",
@@ -711,27 +720,15 @@ func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 			return
 		}
 
-		settings.GatekeepEnabled = r.FormValue("enabled") == "true"
+		shared.Enabled = r.FormValue("enabled") == "true"
 		approvedV2Raw := r.FormValue("approved_message_v2_json")
+		roles := guildRoles(client, guildID)
 
-		// Closure captures `settings` and `approvedV2Raw` by reference, so the
-		// rendered partial reflects whatever state has been applied at the
-		// point of the error — old DB values for early parse errors, the
-		// would-be-saved values once form fields have been assigned.
 		renderGatekeepError := func(message string) {
-			renderSafe(w, r, partials.SettingsGatekeep(partials.GatekeepData{
-				GuildID:               guildIDStr,
-				Enabled:               settings.GatekeepEnabled,
-				PendingRole:           idStr(settings.GatekeepPendingRole),
-				ApprovedRole:          idStr(settings.GatekeepApprovedRole),
-				AddPendingRoleOnJoin:  settings.GatekeepAddPendingRoleOnJoin,
-				ApprovedMessage:       settings.GatekeepApprovedMessage,
-				ApprovedMessageV2:     settings.GatekeepApprovedMessageV2,
-				ApprovedMessageV2Json: approvedV2Raw,
-				Roles:                 guildRoles(client, guildID),
-				Placeholders:          utils.MessageTemplatePlaceholders,
-				SaveError:             message,
-			}))
+			data := gatekeepSettingsData(guildIDStr, shared, manual, roles)
+			data.ApprovedMessageV2Json = approvedV2Raw
+			data.SaveError = message
+			renderSafe(w, r, partials.SettingsGatekeep(data))
 		}
 
 		pendingRole, err := parseSnowflakeOrZero(r.FormValue("pending_role"))
@@ -744,52 +741,47 @@ func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 			renderGatekeepError("Invalid role ID.")
 			return
 		}
-		settings.GatekeepPendingRole = pendingRole
-		settings.GatekeepApprovedRole = approvedRole
-		settings.GatekeepAddPendingRoleOnJoin = r.FormValue("add_pending_role_on_join") == "true"
-		settings.GatekeepApprovedMessage = r.FormValue("approved_message")
-		settings.GatekeepApprovedMessageV2 = r.FormValue("approved_message_v2") == "true"
-		if settings.GatekeepApprovedMessageV2 {
+		shared.PendingRole = pendingRole
+		shared.ApprovedRole = approvedRole
+		manual.AddPendingRoleOnJoin = r.FormValue("add_pending_role_on_join") == "true"
+		manual.ApprovedMessage = r.FormValue("approved_message")
+		manual.ApprovedMessageV2 = r.FormValue("approved_message_v2") == "true"
+		if manual.ApprovedMessageV2 {
 			compact, err := validateAndCompactV2JSON(approvedV2Raw)
 			if err != nil {
 				renderGatekeepError("Approved message: " + err.Error() + ".")
 				return
 			}
-			settings.GatekeepApprovedMessageV2Json = compact
+			manual.ApprovedMessageV2JSON = compact
 		} else {
-			settings.GatekeepApprovedMessageV2Json = preserveV2Json(approvedV2Raw)
+			manual.ApprovedMessageV2JSON = preserveV2Json(approvedV2Raw)
 		}
 
-		if err := model.UpdateGuildSettingsColumns(settings,
-			"GatekeepEnabled", "GatekeepPendingRole", "GatekeepApprovedRole",
-			"GatekeepAddPendingRoleOnJoin", "GatekeepApprovedMessage",
-			"GatekeepApprovedMessageV2", "GatekeepApprovedMessageV2Json",
-		); err != nil {
+		if err := model.UpdateGatekeepSettings(guildID, map[string]any{
+			"enabled":       shared.Enabled,
+			"pending_role":  shared.PendingRole,
+			"approved_role": shared.ApprovedRole,
+		}, map[string]any{
+			"add_pending_role_on_join": manual.AddPendingRoleOnJoin,
+			"approved_message":         manual.ApprovedMessage,
+			"approved_message_v2":      manual.ApprovedMessageV2,
+			"approved_message_v2_json": manual.ApprovedMessageV2JSON,
+		}); err != nil {
 			slog.Error("failed to save gatekeep settings", "error", err)
 			renderGatekeepError("Failed to save settings.")
 			return
 		}
 		logSettingsUpdate(sessionFromContext(r.Context()), guildID, "gatekeep", map[string]any{
-			"enabled":                  settings.GatekeepEnabled,
-			"pending_role":             idStr(settings.GatekeepPendingRole),
-			"approved_role":            idStr(settings.GatekeepApprovedRole),
-			"add_pending_role_on_join": settings.GatekeepAddPendingRoleOnJoin,
-			"approved_message_v2":      settings.GatekeepApprovedMessageV2,
+			"enabled":                  shared.Enabled,
+			"pending_role":             idStr(shared.PendingRole),
+			"approved_role":            idStr(shared.ApprovedRole),
+			"add_pending_role_on_join": manual.AddPendingRoleOnJoin,
+			"approved_message_v2":      manual.ApprovedMessageV2,
 		})
 
-		renderSafe(w, r, partials.SettingsGatekeep(partials.GatekeepData{
-			GuildID:               guildIDStr,
-			Enabled:               settings.GatekeepEnabled,
-			PendingRole:           idStr(settings.GatekeepPendingRole),
-			ApprovedRole:          idStr(settings.GatekeepApprovedRole),
-			AddPendingRoleOnJoin:  settings.GatekeepAddPendingRoleOnJoin,
-			ApprovedMessage:       settings.GatekeepApprovedMessage,
-			ApprovedMessageV2:     settings.GatekeepApprovedMessageV2,
-			ApprovedMessageV2Json: settings.GatekeepApprovedMessageV2Json,
-			Roles:                 guildRoles(client, guildID),
-			Placeholders:          utils.MessageTemplatePlaceholders,
-			SaveSuccess:           true,
-		}))
+		data := gatekeepSettingsData(guildIDStr, shared, manual, roles)
+		data.SaveSuccess = true
+		renderSafe(w, r, partials.SettingsGatekeep(data))
 	}
 }
 

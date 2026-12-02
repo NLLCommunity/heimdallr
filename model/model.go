@@ -36,6 +36,8 @@ func InitDB(path string) (*gorm.DB, error) {
 	err = db.AutoMigrate(
 		&Infraction{},
 		&GuildSettings{},
+		&GatekeepSettings{},
+		&ManualGatekeepSettings{},
 		&Birthday{},
 		&ModmailSettings{},
 		&TempBan{},
@@ -46,6 +48,9 @@ func InitDB(path string) (*gorm.DB, error) {
 		&PostMessage{},
 		&AuditLogEntry{},
 	)
+	if err == nil {
+		err = backfillGatekeepSettings(db)
+	}
 	if err == nil {
 		// Drop the legacy login-code table left over from the magic-link
 		// auth flow. Ignored if it never existed (fresh installs).
