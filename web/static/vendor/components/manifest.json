@@ -1,11 +1,11 @@
 {
   "package": "@myrkvi/components",
-  "version": "0.1.2",
+  "version": "0.3.0",
   "license": "MIT",
-  "source": "https://esm.sh/jsr/@myrkvi/components@0.1.2?standalone&target=es2022",
-  "resolved": "https://esm.sh/@jsr/myrkvi__components@0.1.2/es2022/myrkvi__components.bundle.mjs",
-  "metadataSource": "https://jsr.io/@myrkvi/components/0.1.2/deno.json",
+  "source": "https://esm.sh/jsr/@myrkvi/components@0.3.0?standalone&target=es2022",
+  "resolved": "https://esm.sh/@jsr/myrkvi__components@0.3.0/es2022/myrkvi__components.bundle.mjs",
+  "metadataSource": "https://jsr.io/@myrkvi/components/0.3.0/deno.json",
   "target": "es2022",
-  "bytes": 128091,
-  "sha256": "00719f7725289b36d1bff5c15243f7861dcf9bfc48060a671b6229bbd6c33948"
+  "bytes": 148571,
+  "sha256": "2a2682062cb43d99f83bdd038dc8914f6d096d150d224a6edfef42a5a1b867f9"
 }
