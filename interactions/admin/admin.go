@@ -204,6 +204,10 @@ func AdminInfoHandler(e *handler.CommandEvent) error {
 	if err != nil {
 		return err
 	}
+	gatekeep, manual, err := model.GetGatekeepConfiguration(guild.ID)
+	if err != nil {
+		return err
+	}
 
 	// Each *Info helper returns a self-contained Markdown chunk. When
 	// concatenated as a single message body, the assembled result blew
@@ -221,7 +225,7 @@ func AdminInfoHandler(e *handler.CommandEvent) error {
 	embeds := []discord.Embed{
 		sectionEmbed("Moderator channel", modChannelInfo(settings)),
 		sectionEmbed("Infractions", infractionInfo(settings)),
-		sectionEmbed("Gatekeep", gatekeepInfo(settings)),
+		sectionEmbed("Gatekeep", gatekeepInfo(gatekeep, manual)),
 		sectionEmbed("Join/Leave", joinLeaveInfo(settings)),
 		sectionEmbed("Birthday", birthdayInfo(settings)),
 		sectionEmbed("Anti-spam", antiSpamInfo(settings)),
