@@ -5,6 +5,7 @@
 !rm_commands.go
 !audit/
 !config/
+!gatekeep/
 !interactions/
 !listeners/
 !model/
