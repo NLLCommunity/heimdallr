@@ -1,12 +1,15 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 
 	"github.com/disgoorg/disgo/handler"
 	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/NLLCommunity/heimdallr/gatekeep"
 	"github.com/NLLCommunity/heimdallr/interactions"
 	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/utils"
@@ -81,9 +84,49 @@ func AdminGatekeepHandler(e *handler.CommandEvent) error {
 		return e.CreateMessage(interactions.EphemeralMessageContent(gatekeepInfo(settings, manual)))
 	}
 
-	if err := model.UpdateGatekeepSettings(guild.ID, sharedChanges, manualChanges); err != nil {
-		return err
+	deferred := false
+	respond := func(text string) error {
+		reply := interactions.EphemeralMessageContent(text)
+		if deferred {
+			_, err := e.CreateFollowupMessage(reply)
+			return err
+		}
+		return e.CreateMessage(reply)
 	}
+
+	var saveErr error
+	if len(sharedChanges) == 0 {
+		saveErr = model.UpdateGatekeepSettings(guild.ID, nil, manualChanges)
+	} else {
+		current, err := model.GetGatekeepSettings(guild.ID)
+		if err != nil {
+			return err
+		}
+		proposed := proposedGatekeepSettings(current, sharedChanges)
+		if proposed != current && proposed.Method == model.GatekeepConditional && proposed.Enabled {
+			if proposed.HasDistinctRoles() {
+				if err := e.DeferCreateMessage(true); err != nil {
+					return err
+				}
+				deferred = true
+			}
+			if err := gatekeep.ValidateConditionalRoles(e.Ctx, e.Client(), guild.ID, proposed); err != nil {
+				return respond(err.Error())
+			}
+		}
+		saveErr = model.SaveGatekeepConfigurationIfCurrent(guild.ID, sharedChanges, manualChanges, nil, current)
+	}
+	if errors.Is(saveErr, model.ErrGatekeepSettingsChanged) {
+		return respond("Gatekeep settings changed during the update. Review the current values and try again.")
+	}
+	if saveErr != nil {
+		if deferred {
+			slog.Error("failed to save Gatekeep settings", "guild_id", guild.ID, "error", saveErr)
+			return respond("Failed to save Gatekeep settings.")
+		}
+		return saveErr
+	}
+
 	auditChanges := maps.Clone(sharedChanges)
 	maps.Copy(auditChanges, manualChanges)
 	for field, value := range auditChanges {
@@ -93,7 +136,20 @@ func AdminGatekeepHandler(e *handler.CommandEvent) error {
 	}
 	logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", auditChanges)
 
-	return e.CreateMessage(interactions.EphemeralMessageContent(message))
+	return respond(message)
+}
+
+func proposedGatekeepSettings(current model.GatekeepSettings, shared map[string]any) model.GatekeepSettings {
+	if enabled, ok := shared["enabled"].(bool); ok {
+		current.Enabled = enabled
+	}
+	if role, ok := shared["pending_role"].(snowflake.ID); ok {
+		current.PendingRole = role
+	}
+	if role, ok := shared["approved_role"].(snowflake.ID); ok {
+		current.ApprovedRole = role
+	}
+	return current
 }
 
 func gatekeepInfo(settings model.GatekeepSettings, manual model.ManualGatekeepSettings) string {
@@ -125,9 +181,13 @@ func gatekeepInfo(settings model.GatekeepSettings, manual model.ManualGatekeepSe
 
 	gatekeepApprovedMessageInfo := "Approved message can be viewed by using the `/admin gatekeep-message` command."
 
+	method := "Manual"
+	if settings.Method == model.GatekeepConditional {
+		method = "Conditional"
+	}
 	return fmt.Sprintf(
-		"## Gatekeep settings\n%s\n\n%s\n\n%s\n\n%s\n\n*%s*",
-		gatekeepEnabled, gatekeepPendingRole, gatekeepApprovedRole, gatekeepAddPendingRoleOnJoin,
+		"## Gatekeep settings\n**Admission method:** %s\n\n%s\n\n%s\n\n%s\n\n%s\n\n*%s*",
+		method, gatekeepEnabled, gatekeepPendingRole, gatekeepApprovedRole, gatekeepAddPendingRoleOnJoin,
 		gatekeepApprovedMessageInfo,
 	)
 }

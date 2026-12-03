@@ -36,13 +36,13 @@ func TestResolveGatekeepJoinMethod(t *testing.T) {
 		{name: "assignment enabled without a pending role", assignPending: true},
 		{
 			name:          "unsupported method rejects configured role assignment",
-			shared:        model.GatekeepSettings{Method: "conditional", PendingRole: 20},
+			shared:        model.GatekeepSettings{Method: "unknown", PendingRole: 20},
 			assignPending: true, wantError: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			method, err := resolveGatekeepJoinMethod(tt.shared, model.ManualGatekeepSettings{AddPendingRoleOnJoin: tt.assignPending})
+			method, err := resolveGatekeepJoinMethod(tt.shared, model.ManualGatekeepSettings{AddPendingRoleOnJoin: tt.assignPending}, model.ConditionalGatekeepSettings{})
 			if tt.wantError {
 				require.Error(t, err)
 				require.Nil(t, method)

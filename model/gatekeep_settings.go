@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
@@ -11,14 +12,22 @@ import (
 
 type GatekeepMethod string
 
-const GatekeepManual GatekeepMethod = "manual"
+const (
+	GatekeepManual      GatekeepMethod = "manual"
+	GatekeepConditional GatekeepMethod = "conditional"
+)
 
 type GatekeepSettings struct {
-	GuildID      snowflake.ID   `gorm:"primaryKey;autoIncrement:false"`
-	Method       GatekeepMethod `gorm:"default:manual"`
-	Enabled      bool
-	PendingRole  snowflake.ID
-	ApprovedRole snowflake.ID
+	GuildID                 snowflake.ID   `gorm:"primaryKey;autoIncrement:false"`
+	Method                  GatekeepMethod `gorm:"default:manual"`
+	Enabled                 bool
+	PendingRole             snowflake.ID
+	ApprovedRole            snowflake.ID
+	HideApprovalAttribution bool `gorm:"not null;default:false"`
+}
+
+func (s GatekeepSettings) HasDistinctRoles() bool {
+	return s.PendingRole != 0 && s.ApprovedRole != 0 && s.PendingRole != s.ApprovedRole
 }
 
 type ManualGatekeepSettings struct {
@@ -43,25 +52,70 @@ func GetManualGatekeepSettings(guildID snowflake.ID) (ManualGatekeepSettings, er
 
 // GetGatekeepConfiguration reads the shared and Manual settings from the same snapshot.
 func GetGatekeepConfiguration(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, error) {
+	shared, manual, _, err := getGatekeepPolicies(guildID, false)
+	return shared, manual, err
+}
+
+// GetGatekeepPolicies reads the selector and both policies from the same snapshot.
+func GetGatekeepPolicies(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
+	return getGatekeepPolicies(guildID, true)
+}
+
+func getGatekeepPolicies(guildID snowflake.ID, includeConditional bool) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
 	var shared GatekeepSettings
 	var manual ManualGatekeepSettings
+	var conditional ConditionalGatekeepSettings
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Find(&shared, "guild_id = ?", guildID).Error; err != nil {
 			return err
 		}
-		return tx.Find(&manual, "guild_id = ?", guildID).Error
+		if err := tx.Find(&manual, "guild_id = ?", guildID).Error; err != nil || !includeConditional {
+			return err
+		}
+		return tx.Find(&conditional, "guild_id = ?", guildID).Error
 	})
-	return shared, manual, err
+	return shared, manual, conditional, err
 }
 
 // UpdateGatekeepSettings writes only the supplied database columns, including
 // zero values. Pass nil for a row that should be left alone.
 func UpdateGatekeepSettings(guildID snowflake.ID, shared, manual map[string]any) error {
+	return SaveGatekeepConfiguration(guildID, shared, manual, nil)
+}
+
+// SaveGatekeepConfiguration applies the supplied settings together.
+func SaveGatekeepConfiguration(guildID snowflake.ID, shared, manual map[string]any, conditional *ConditionalGatekeepSettings) error {
+	return saveGatekeepConfiguration(guildID, shared, manual, conditional, nil)
+}
+
+var ErrGatekeepSettingsChanged = errors.New("gatekeep settings changed during the update")
+
+// SaveGatekeepConfigurationIfCurrent applies an update only if the shared
+// settings used to validate it still match the stored settings.
+func SaveGatekeepConfigurationIfCurrent(guildID snowflake.ID, shared, manual map[string]any, conditional *ConditionalGatekeepSettings, expected GatekeepSettings) error {
+	return saveGatekeepConfiguration(guildID, shared, manual, conditional, &expected)
+}
+
+func saveGatekeepConfiguration(guildID snowflake.ID, shared, manual map[string]any, conditional *ConditionalGatekeepSettings, expected *GatekeepSettings) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if expected != nil {
+			var current GatekeepSettings
+			if err := tx.Find(&current, "guild_id = ?", guildID).Error; err != nil {
+				return err
+			}
+			if current != *expected {
+				return ErrGatekeepSettingsChanged
+			}
+		}
 		if err := upsertGatekeepSettings(tx.Model(&GatekeepSettings{}), guildID, shared); err != nil {
 			return err
 		}
-		return upsertGatekeepSettings(tx.Model(&ManualGatekeepSettings{}), guildID, manual)
+		if err := upsertGatekeepSettings(tx.Model(&ManualGatekeepSettings{}), guildID, manual); err != nil || conditional == nil {
+			return err
+		}
+		policy := *conditional
+		policy.GuildID = guildID
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&policy).Error
 	})
 }
 

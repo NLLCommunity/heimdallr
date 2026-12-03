@@ -29,7 +29,9 @@
     }
     let valid = true;
     for (const el of editors) {
-      if (!el.querySelector('discord-message-editor').reportValidity()) valid = false;
+      const editor = el.querySelector('discord-message-editor');
+      if (el.closest('[data-editor-allow-empty]') && editor.dataMessage.components.length === 0) continue;
+      if (!editor.reportValidity()) valid = false;
     }
     if (!valid) {
       event.preventDefault();

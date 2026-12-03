@@ -41,7 +41,7 @@ document.addEventListener('alpine:init', () => {
         entries.push({
           el,
           checkable,
-          disabled: el.disabled,
+          disabled: el.matches(':disabled'),
           checked: checkable ? el.checked : false,
           value: el.value,
         });
@@ -80,7 +80,7 @@ document.addEventListener('alpine:init', () => {
         el && el.type === 'checkbox' && el.name && el.name.endsWith('_v2') && el.checked;
       const v2NowOn = Array.from(this.$el.elements).some(v2Checked);
       const v2WasOn = this._snapshot.some(e => e.checkable && e.el.name.endsWith('_v2') && e.checked);
-      if (v2NowOn || v2WasOn) {
+      if (v2NowOn || v2WasOn || this.$el.hasAttribute('data-server-reset')) {
         const section = this.$el.closest('section');
         if (section && section.id) {
           const sel = '#' + section.id;

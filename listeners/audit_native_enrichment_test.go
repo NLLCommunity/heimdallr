@@ -1,12 +1,21 @@
 package listeners
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/disgoorg/disgo/bot"
+	"github.com/disgoorg/disgo/cache"
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
+	"github.com/disgoorg/snowflake/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/NLLCommunity/heimdallr/audit"
+	"github.com/NLLCommunity/heimdallr/model"
 )
 
 func TestMemberUpdateEnrichmentTargets_TimeoutAddVsClear(t *testing.T) {
@@ -106,4 +115,44 @@ func TestAuditEntryCount(t *testing.T) {
 			assert.Equal(t, tc.want, auditEntryCount(tc.in))
 		})
 	}
+}
+
+type nativeKickREST struct{ rest.Rest }
+
+func (nativeKickREST) GetUser(id snowflake.ID, _ ...rest.RequestOpt) (*discord.User, error) {
+	return &discord.User{ID: id, Username: "member"}, nil
+}
+
+func (nativeKickREST) GetMember(_, id snowflake.ID, _ ...rest.RequestOpt) (*discord.Member, error) {
+	return &discord.Member{User: discord.User{ID: id, Username: "moderator"}}, nil
+}
+
+func TestNativeKickRecordsHistoryWithoutAuditLogging(t *testing.T) {
+	original := model.DB
+	db, err := model.InitDB(filepath.Join(t.TempDir(), "native-kick.db"))
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { model.DB = original; require.NoError(t, conn.Close()) })
+	const guildID = 1920
+	audit.InvalidateShouldLogCache(guildID)
+	t.Cleanup(func() { audit.InvalidateShouldLogCache(guildID) })
+
+	target := snowflake.ID(2000)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	client := &bot.Client{Rest: nativeKickREST{}, Caches: cache.New(cache.WithCaches(cache.FlagMembers))}
+	for _, timestamp := range []time.Time{now, now, now.Add(-time.Hour)} {
+		OnAuditNativeEnrichment(&events.GuildAuditLogEntryCreate{
+			GenericGuild: &events.GenericGuild{GenericEvent: events.NewGenericEvent(client, 0, 0), GuildID: guildID},
+			AuditLogEntry: discord.AuditLogEntry{ID: snowflake.New(timestamp), UserID: 3000,
+				TargetID: &target, ActionType: discord.AuditLogEventMemberKick},
+		})
+	}
+	kick, err := model.GetLastRecordedKick(guildID, target)
+	require.NoError(t, err)
+	require.NotNil(t, kick)
+	require.True(t, now.Equal(*kick))
+	var auditCount int64
+	require.NoError(t, db.Model(&model.AuditLogEntry{}).Count(&auditCount).Error)
+	require.Zero(t, auditCount)
 }

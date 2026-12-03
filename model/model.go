@@ -38,6 +38,9 @@ func InitDB(path string) (*gorm.DB, error) {
 		&GuildSettings{},
 		&GatekeepSettings{},
 		&ManualGatekeepSettings{},
+		&ConditionalGatekeepSettings{},
+		&GatekeepOnboarding{},
+		&GatekeepKick{},
 		&Birthday{},
 		&ModmailSettings{},
 		&TempBan{},
@@ -50,6 +53,9 @@ func InitDB(path string) (*gorm.DB, error) {
 	)
 	if err == nil {
 		err = backfillGatekeepSettings(db)
+	}
+	if err == nil {
+		err = backfillGatekeepKicks(db)
 	}
 	if err == nil {
 		// Drop the legacy login-code table left over from the magic-link
