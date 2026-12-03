@@ -1,23 +1,33 @@
 package partials
 
 import (
-	"github.com/NLLCommunity/heimdallr/web/templates/components"
+	"strconv"
+
+	"github.com/NLLCommunity/heimdallr/gatekeep"
+	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/utils"
+	"github.com/NLLCommunity/heimdallr/web/templates/components"
 )
 
 type GatekeepData struct {
-	GuildID               string
-	Enabled               bool
-	PendingRole           string
-	ApprovedRole          string
-	AddPendingRoleOnJoin  bool
-	ApprovedMessage       string
-	ApprovedMessageV2     bool
-	ApprovedMessageV2Json string
-	Roles                 []components.RoleInfo
-	Placeholders          []utils.MessageTemplatePlaceholder
-	SaveSuccess           bool
-	SaveError             string
+	GuildID                 string
+	Method                  model.GatekeepMethod
+	Enabled                 bool
+	PendingRole             string
+	ApprovedRole            string
+	HideApprovalAttribution bool
+	AddPendingRoleOnJoin    bool
+	ApprovedMessage         string
+	ApprovedMessageV2       bool
+	ApprovedMessageV2Json   string
+	Roles                   []components.RoleInfo
+	Channels                []components.ChannelGroup
+	Conditional             model.ConditionalGatekeepSettings
+	RulesJSON               string
+	Placeholders            []utils.MessageTemplatePlaceholder
+	SaveSuccess             bool
+	SaveError               string
+	SaveErrorAtRules        bool
 }
 
 templ SettingsGatekeep(data GatekeepData) {
@@ -29,25 +39,178 @@ templ SettingsGatekeep(data GatekeepData) {
 			hx-post={ "/guild/" + data.GuildID + "/settings/gatekeep" }
 			hx-target="#gatekeep"
 			hx-swap="outerHTML"
-			x-data="formTracker()" @input="checkDirty()" @change="checkDirty()"
+			data-server-reset
+			x-data="formTracker()"
+			@input="$nextTick(() => checkDirty())"
+			@change="$nextTick(() => checkDirty())"
 		>
 			if data.SaveSuccess {
 				@components.SaveSuccessMarker()
 			}
-			if data.SaveError != "" {
-				@components.AlertError(data.SaveError)
-			}
 			@components.ToggleField("enabled", "Enable gatekeep", "", data.Enabled)
 			@components.RoleSelect("pending_role", "Pending role", data.Roles, data.PendingRole)
 			@components.RoleSelect("approved_role", "Approved role", data.Roles, data.ApprovedRole)
-			@components.ToggleField("add_pending_role_on_join", "Auto-assign pending role on join", "", data.AddPendingRoleOnJoin)
-			<hr/>
-			<h4>Approved Message</h4>
-			@PlaceholderHelp(data.Placeholders)
-			@V2MessageToggle("approved_message", data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
+			@components.ToggleField("show_approval_attribution", "Include approver in approval notices", "Adds an “Approved by” line when a moderator approves a member.", !data.HideApprovalAttribution)
+			<div data-method={ string(data.Method) } x-data="{ method: $el.dataset.method || 'manual' }">
+				<label for="gatekeep_method">Admission method</label>
+				<select id="gatekeep_method" name="method" x-model="method">
+					<option value="manual" selected?={ data.Method != model.GatekeepConditional }>Manual</option>
+					<option value="conditional" selected?={ data.Method == model.GatekeepConditional }>Conditional</option>
+				</select>
+				<fieldset
+					x-show="method === 'manual'"
+					disabled?={ data.Method == model.GatekeepConditional }
+					x-bind:disabled="method !== 'manual'"
+					x-bind:data-editor-enabled="method === 'manual' ? 'true' : 'false'"
+				>
+					@components.ToggleField("add_pending_role_on_join", "Auto-assign pending role on join", "", data.AddPendingRoleOnJoin)
+					<h4>Approved message</h4>
+					@PlaceholderHelp(data.Placeholders)
+					@V2MessageToggle("approved_message", data.ApprovedMessage, data.ApprovedMessageV2, data.ApprovedMessageV2Json)
+				</fieldset>
+				<fieldset
+					x-cloak
+					x-show="method === 'conditional'"
+					disabled?={ data.Method != model.GatekeepConditional }
+					x-bind:disabled="method !== 'conditional'"
+					x-bind:data-editor-enabled="method === 'conditional' ? 'true' : 'false'"
+				>
+					@ConditionalGatekeepFields(data)
+				</fieldset>
+			</div>
+			if data.SaveError != "" && !data.SaveErrorAtRules {
+				@gatekeepSaveError(data.SaveError)
+			}
 			@components.SaveButton()
 		</form>
 	</section>
+}
+
+templ gatekeepSaveError(message string) {
+	<div class="alert alert-error" role="alert" tabindex="-1" autofocus>
+		<strong>Changes not saved.</strong> { message }
+	</div>
+}
+
+templ ConditionalGatekeepFields(data GatekeepData) {
+	<h4>Admission rules</h4>
+	<p>Members enter review unless at least one rule is enabled and every enabled rule passes.</p>
+	<p>Rules run on join or after Discord onboarding finishes. Members who are still onboarding receive the pending role while they wait.</p>
+	@GatekeepRuleInputs()
+	<div x-data="gatekeepRules" data-rules={ initialV2Json(data.RulesJSON) } data-max-rules={ strconv.Itoa(gatekeep.MaxRules) }>
+		<template x-for="(rule, index) in rules" x-bind:key="rule.key">
+			<fieldset>
+				<legend x-text="'Rule ' + (index + 1)"></legend>
+				<label>
+					Name
+					<input type="text" x-model="rule.name" autocomplete="off"/>
+				</label>
+				<label>
+					Expr expression
+					<textarea rows="2" class="monospace" x-model="rule.expression" spellcheck="false"></textarea>
+				</label>
+				<label><input type="checkbox" role="switch" x-model="rule.enabled"/> Enabled</label>
+				<button class="secondary outline" type="button" x-on:click="rules.splice(index, 1); $dispatch('input')">Remove rule</button>
+			</fieldset>
+		</template>
+		<input type="hidden" name="conditional_rules" value={ initialV2Json(data.RulesJSON) } x-bind:value="serializeRules()"/>
+		<div class="grid">
+			<label>
+				Rule template
+				<select x-on:change="selectTemplate($event.target.selectedOptions[0])" x-ref="templates">
+					for _, choice := range gatekeep.RuleTemplates {
+						<option
+							value={ choice.Name }
+							data-expression={ choice.Expression }
+							data-label={ choice.InputLabel }
+							data-default={ choice.Default }
+							data-numeric={ boolStr(choice.Numeric) }
+						>{ choice.Name }</option>
+					}
+				</select>
+			</label>
+			<label x-show="inputLabel">
+				<span x-text="inputLabel"></span>
+				<input x-bind:type="numeric ? 'number' : 'text'" min="0" step="any" x-model="argument" autocomplete="off"/>
+			</label>
+		</div>
+		<p><small>Name exclusions check the username, global display name, and server nickname. Any match sends the member to review.</small></p>
+		<div class="grid">
+			<button
+				class="secondary outline"
+				type="button"
+				x-on:click="insertTemplate(); $dispatch('input')"
+				x-bind:disabled="atRuleLimit() || !validArgument()"
+			>Insert template</button>
+			<button
+				class="secondary outline"
+				type="button"
+				x-on:click="addRule(); $dispatch('input')"
+				x-bind:disabled="atRuleLimit()"
+			>Add blank rule</button>
+		</div>
+		<small x-show="atRuleLimit()">This policy has the maximum number of rules.</small>
+	</div>
+	<div id="gatekeep-rule-actions">
+		if data.SaveError != "" && data.SaveErrorAtRules {
+			@gatekeepSaveError(data.SaveError)
+		}
+		<div class="form-actions">
+			<button type="submit" name="save_from" value="rules" :disabled="saving">Save</button>
+			<div aria-hidden="true">@components.SaveStatus()
+</div>
+		</div>
+	</div>
+	<hr/>
+	<h4>Member notices</h4>
+	<p>Choose a channel and enter a message for each notice you want to send.</p>
+	<p>Use template placeholders in both notices, just like in Join/Leave and Manual Gatekeep. Add them to the plain-text message or a Text Display in Components V2.</p>
+	@PlaceholderHelp(data.Placeholders)
+	<h5>Pending-review notice</h5>
+	@components.ChannelSelect("pending_notice_channel", "Pending-review channel", data.Channels, gatekeepNoticeChannel(data.Conditional.Pending))
+	<p><small>For example, <code>{ "{{User.Mention}}, your join request for {{Server.Name}} is awaiting review." }</code></small></p>
+	@v2MessageToggle("pending_notice", data.Conditional.Pending.Text, data.Conditional.Pending.UseV2, data.Conditional.Pending.Components, true)
+	@components.ToggleField("show_failed_rules", "Include failed rule names", "Kick-history and infraction-score rule names are reserved for moderator alerts.", data.Conditional.ShowFailedRules)
+	<h5>Admission notice</h5>
+	@components.ChannelSelect("admission_notice_channel", "Admission channel", data.Channels, gatekeepNoticeChannel(data.Conditional.Admission))
+	<p><small>For example, <code>{ "Welcome to {{Server.Name}}, {{User.Mention}}!" }</code></small></p>
+	@v2MessageToggle("admission_notice", data.Conditional.Admission.Text, data.Conditional.Admission.UseV2, data.Conditional.Admission.Components, true)
+	@components.ToggleField("alert_on_private_rule_failure", "Alert moderators about failed kick-history or infraction-score rules", "Uses the moderator channel or messages the server owner if the channel is unset.", data.Conditional.AlertOnPrivateRuleFailure)
+}
+
+templ GatekeepRuleInputs() {
+	<details>
+		<summary>Expr inputs and examples</summary>
+		<dl>
+			<dt><code>member.username</code>, <code>member.display_name</code>, <code>member.nickname</code></dt>
+			<dd>Text. The display name and nickname are empty when unset. <code>equal_fold(a, b)</code> compares two strings without regard to case.</dd>
+			<dt><code>member.has_custom_avatar</code>, <code>member.did_rejoin</code></dt>
+			<dd>Booleans from the joining account and Discord’s guild rejoin flag.</dd>
+			<dt><code>member.created_at</code>, <code>member.account_age_days</code></dt>
+			<dd>Account creation timestamp and the account’s age at join in fractional 24-hour days. A missing join timestamp leaves the age unset.</dd>
+			<dt><code>member.is_timed_out</code>, <code>member.timeout_until</code></dt>
+			<dd>Whether Discord reports an active timeout when the rules run and its expiry timestamp. The expiry is <code>nil</code> when the member has no active timeout.</dd>
+			<dt><code>{ `has_role("ROLE_ID")` }</code></dt>
+			<dd>Boolean. Checks whether the member holds the specified server role when the rules run, including roles granted during onboarding. Enter the role ID in quotes.</dd>
+			<dt><code>infraction_count()</code>, <code>infraction_dates()</code>, <code>infraction_score()</code></dt>
+			<dd>Count, list of timestamps, and severity score with this server’s configured decay. No infractions gives zero or an empty list. A history too large to return sends the member to review when the rule requests dates.</dd>
+			<dt><code>has_recorded_kick()</code>, <code>last_kick_at()</code></dt>
+			<dd>Whether this server recorded a kick and the latest recorded timestamp, or <code>nil</code>. Observing native kicks requires Discord’s View Audit Log permission.</dd>
+			<dt><code>last_timeout_at()</code></dt>
+			<dd>Latest retained timestamp for applying or extending a timeout in this server, or <code>nil</code>.</dd>
+			<dt><code>now()</code></dt>
+			<dd>Current timestamp for comparing dates and calculating lookback windows.</dd>
+		</dl>
+		<p>For returning members, require fewer than two infractions from the last 90 days.</p>
+		<pre><code>{ `!member.did_rejoin || count(infraction_dates(), # > now() - duration("2160h")) < 2` }</code></pre>
+	</details>
+}
+
+func gatekeepNoticeChannel(notice model.GatekeepNotice) string {
+	if notice.Channel == 0 {
+		return ""
+	}
+	return notice.Channel.String()
 }
 
 templ PlaceholderHelp(placeholders []utils.MessageTemplatePlaceholder) {
@@ -70,7 +233,11 @@ templ PlaceholderHelp(placeholders []utils.MessageTemplatePlaceholder) {
 }
 
 templ V2MessageToggle(prefix string, plainText string, v2Enabled bool, v2Json string) {
-	<div x-data={ "{ v2: " + boolStr(v2Enabled) + " }" } x-bind:data-editor-enabled="v2 ? 'true' : 'false'">
+	@v2MessageToggle(prefix, plainText, v2Enabled, v2Json, false)
+}
+
+templ v2MessageToggle(prefix string, plainText string, v2Enabled bool, v2Json string, allowEmpty bool) {
+	<div data-editor-allow-empty?={ allowEmpty } x-data={ "{ v2: " + boolStr(v2Enabled) + " }" } x-bind:data-editor-enabled="v2 ? 'true' : 'false'">
 		<label>
 			<input type="checkbox" role="switch" x-model="v2" name={ prefix + "_v2" } value="true"/>
 			Use V2 components
