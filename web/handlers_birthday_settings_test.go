@@ -64,7 +64,7 @@ func TestHandleSaveBirthdayRejectsInvalidInputWithoutMutation(t *testing.T) {
 		{name: "mustache", mutate: func(v url.Values) { v.Set("birthday_message", "{{#broken}}") }},
 		{name: "components", mutate: func(v url.Values) {
 			v.Set("birthday_message_v2", "true")
-			v.Set("birthday_message_v2_json", "not json")
+			v.Set("birthday_message_v2_json", `[{"type":10,"content":42}]`)
 		}},
 		{name: "enable without channel", mutate: func(v url.Values) {
 			v.Set("enabled", "true")

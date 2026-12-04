@@ -741,7 +741,7 @@ func handleSaveJoinLeave(client *bot.Client) http.HandlerFunc {
 		settings.JoinLeaveChannel = channel
 
 		if settings.JoinMessageV2 {
-			compact, err := validateAndCompactV2JSON(joinV2Raw)
+			compact, err := validateAndCompactV2JSON(joinV2Raw, "")
 			if err != nil {
 				renderJoinLeaveError("Join message: " + err.Error() + ".")
 				return
@@ -752,7 +752,7 @@ func handleSaveJoinLeave(client *bot.Client) http.HandlerFunc {
 		}
 
 		if settings.LeaveMessageV2 {
-			compact, err := validateAndCompactV2JSON(leaveV2Raw)
+			compact, err := validateAndCompactV2JSON(leaveV2Raw, "")
 			if err != nil {
 				renderJoinLeaveError("Leave message: " + err.Error() + ".")
 				return
@@ -838,36 +838,32 @@ func preserveV2Json(raw string) string {
 	if raw == "" || len(raw) > maxV2JsonStored {
 		return ""
 	}
-	compact, err := validateAndCompactV2JSON(raw)
+	compact, err := compactV2JSON(raw, false)
 	if err != nil {
 		return ""
 	}
 	return compact
 }
 
-// errInvalidV2JSON is returned by validateAndCompactV2JSON when the supplied
-// payload is missing, malformed, or not a JSON array of components.
-var errInvalidV2JSON = errors.New("V2 components JSON must be a non-empty JSON array")
+func validateAndCompactV2JSON(s, annotation string) (string, error) {
+	compact, err := compactV2JSON(s, false)
+	if err != nil {
+		return "", err
+	}
+	if err := utils.ValidateV2ComponentsJSON(compact, annotation); err != nil {
+		return "", err
+	}
+	return compact, nil
+}
 
-// validateAndCompactV2JSON validates that s is a non-empty JSON array (the
-// shape expected by utils.BuildV2Message) and returns a compact, canonical
-// form safe to embed in HTML attributes. Empty/whitespace input is rejected
-// so callers can surface a clear error before persisting.
-//
-// Decoding into []json.RawMessage rather than []any preserves any large
-// integer values verbatim — decoding into []any would coerce JSON numbers
-// to float64 and silently truncate 64-bit precision (e.g. snowflakes).
-func validateAndCompactV2JSON(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", errInvalidV2JSON
-	}
+// Compact the original JSON so snowflake-sized integers are stored verbatim.
+func compactV2JSON(s string, allowEmpty bool) (string, error) {
 	var parsed []json.RawMessage
-	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
-		return "", errInvalidV2JSON
-	}
-	if len(parsed) == 0 {
-		return "", errInvalidV2JSON
+	if err := json.Unmarshal([]byte(s), &parsed); err != nil || parsed == nil || (!allowEmpty && len(parsed) == 0) {
+		if allowEmpty {
+			return "", errors.New("V2 components must be a JSON array")
+		}
+		return "", errors.New("V2 components JSON must be a non-empty JSON array")
 	}
 	out, err := json.Marshal(parsed)
 	if err != nil {

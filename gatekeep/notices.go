@@ -16,6 +16,10 @@ import (
 
 const AutomaticApprovalLabel = "-# Approved automatically by Conditional Gatekeep"
 
+func ModeratorApprovalLabel(userID snowflake.ID) string {
+	return "-# Approved by " + discord.UserMention(userID)
+}
+
 func SendNotice(client *bot.Client, guildID snowflake.ID, member discord.Member, notice model.GatekeepNotice, annotation string) error {
 	if notice.Channel == 0 || !noticeHasContent(notice) {
 		return nil
@@ -33,11 +37,15 @@ func SendNotice(client *bot.Client, guildID snowflake.ID, member discord.Member,
 
 func noticeHasContent(notice model.GatekeepNotice) bool {
 	if notice.UseV2 {
-		components := strings.TrimSpace(notice.Components)
-		return components != "" && (!strings.HasPrefix(components, "[") || !strings.HasSuffix(components, "]") ||
-			strings.TrimSpace(components[1:len(components)-1]) != "")
+		return hasNoticeLayout(notice.Components)
 	}
 	return strings.TrimSpace(notice.Text) != ""
+}
+
+func hasNoticeLayout(components string) bool {
+	components = strings.TrimSpace(components)
+	return components != "" && (!strings.HasPrefix(components, "[") || !strings.HasSuffix(components, "]") ||
+		strings.TrimSpace(components[1:len(components)-1]) != "")
 }
 
 // SendMessage renders the selected format and appends generated text after
@@ -46,16 +54,13 @@ func SendMessage(client *bot.Client, guild discord.Guild, member discord.Member,
 	return sendMessage(client, guild, member, notice, annotation, false)
 }
 
-func sendMessage(client *bot.Client, guild discord.Guild, member discord.Member, notice model.GatekeepNotice, annotation string, checkLimits bool) error {
+func sendMessage(client *bot.Client, guild discord.Guild, member discord.Member, notice model.GatekeepNotice, annotation string, checkPlainTextLimit bool) error {
 	data := utils.NewMessageTemplateData(member, guild)
 	message := discord.MessageCreate{AllowedMentions: &discord.AllowedMentions{Users: []snowflake.ID{member.User.ID}}}
 	if notice.UseV2 {
-		layout, err := utils.BuildV2Message(notice.Components, data, utils.BuildEmojiMap(client, guild.ID))
+		layout, err := utils.BuildV2Message(notice.Components, data, utils.BuildEmojiMap(client, guild.ID), annotation)
 		if err != nil {
 			return fmt.Errorf("render Components V2: %w", err)
-		}
-		if annotation != "" {
-			layout = append(layout, discord.NewTextDisplay(annotation))
 		}
 		message.Flags = discord.MessageFlagIsComponentsV2
 		message.Components = layout
@@ -64,14 +69,11 @@ func sendMessage(client *bot.Client, guild discord.Guild, member discord.Member,
 		if err != nil {
 			return fmt.Errorf("render notice text: %w", err)
 		}
-		if annotation != "" {
-			text += "\n\n" + annotation
-		}
-		message.Content = text
-	}
-	if checkLimits {
-		if err := validateNoticeSize(message.Content, message.Components, ""); err != nil {
-			return err
+		message.Content = appendNoticeText(text, annotation)
+		if checkPlainTextLimit {
+			if err := validateNoticeTextSize(message.Content); err != nil {
+				return err
+			}
 		}
 	}
 	_, err := client.Rest.CreateMessage(notice.Channel, message)
@@ -81,77 +83,34 @@ func sendMessage(client *bot.Client, guild discord.Guild, member discord.Member,
 // ValidateNoticeSize reserves room for the supplied annotation in the
 // configured format. Rendered notices are checked again before sending.
 func ValidateNoticeSize(notice model.GatekeepNotice, annotation string) error {
-	if !noticeHasContent(notice) {
-		return nil
+	if hasNoticeLayout(notice.Components) {
+		v2Annotation := ""
+		if notice.UseV2 {
+			v2Annotation = annotation
+		}
+		if err := utils.ValidateV2ComponentsJSON(notice.Components, v2Annotation); err != nil {
+			return err
+		}
 	}
-	if !notice.UseV2 {
-		return validateNoticeSize(notice.Text, nil, annotation)
+	if !notice.UseV2 && noticeHasContent(notice) {
+		return validateNoticeTextSize(appendNoticeText(notice.Text, annotation))
 	}
-	layout, err := utils.ParseComponents(notice.Components)
-	if err != nil {
-		return err
-	}
-	if len(layout) == 0 {
-		return fmt.Errorf("V2 components must include a message layout")
-	}
-	return validateNoticeSize("", layout, annotation)
+	return nil
 }
 
-func validateNoticeSize(text string, layout []discord.LayoutComponent, annotation string) error {
+func appendNoticeText(text, annotation string) string {
+	if annotation == "" {
+		return text
+	}
+	return text + "\n\n" + annotation
+}
+
+func validateNoticeTextSize(text string) error {
 	const maxPlainText = 2000
-	const maxV2Text = 4000
-	const maxV2Components = 40
-	const maxV2MediaItems = 10
-
-	if len(layout) == 0 {
-		size := utf8.RuneCountInString(text)
-		if annotation != "" {
-			size += 2 + utf8.RuneCountInString(annotation)
-		}
-		if size > maxPlainText {
-			return fmt.Errorf("message exceeds %d characters including any generated text", maxPlainText)
-		}
-		return nil
+	if utf8.RuneCountInString(text) > maxPlainText {
+		return fmt.Errorf("message exceeds %d characters including any generated text", maxPlainText)
 	}
-
-	var size noticeLayoutSize
-	for _, component := range layout {
-		size.add(component)
-	}
-	if annotation != "" {
-		size.add(discord.NewTextDisplay(annotation))
-	}
-	switch {
-	case size.components > maxV2Components:
-		return fmt.Errorf("V2 message exceeds %d components including any generated text display", maxV2Components)
-	case size.text > maxV2Text:
-		return fmt.Errorf("V2 message exceeds %d text display characters including any generated text", maxV2Text)
-	case size.mediaItems > maxV2MediaItems:
-		return fmt.Errorf("V2 message exceeds %d media items", maxV2MediaItems)
-	default:
-		return nil
-	}
-}
-
-type noticeLayoutSize struct {
-	components int
-	text       int
-	mediaItems int
-}
-
-func (size *noticeLayoutSize) add(component discord.Component) {
-	size.components++
-	switch c := component.(type) {
-	case discord.TextDisplayComponent:
-		size.text += utf8.RuneCountInString(c.Content)
-	case discord.MediaGalleryComponent:
-		size.mediaItems += len(c.Items)
-	}
-	if container, ok := component.(discord.ComponentIter); ok {
-		for child := range container.SubComponents() {
-			size.add(child)
-		}
-	}
+	return nil
 }
 
 func FailedRuleAnnotation(names []string) string {

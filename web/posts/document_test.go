@@ -6,10 +6,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/NLLCommunity/heimdallr/utils"
 )
 
 func TestParseDocument_LegacyArrayUsesPlanBoundaries(t *testing.T) {
-	half := strings.Repeat("x", maxTextDisplayCharsTotal/2+1)
+	half := strings.Repeat("x", utils.MaxV2TextChars/2+1)
 	raw := `[{"type":10,"content":"` + half + `"},{"type":10,"content":"` + half + `"}]`
 
 	doc, err := ParseDocument(raw)
@@ -34,7 +36,7 @@ func TestParseDocument_PreservesExplicitMessageBoundaries(t *testing.T) {
 }
 
 func TestParseDocument_RejectsExplicitMessageThatWouldNeedSplitting(t *testing.T) {
-	half := strings.Repeat("x", maxTextDisplayCharsTotal/2+1)
+	half := strings.Repeat("x", utils.MaxV2TextChars/2+1)
 	raw := `{"version":1,"messages":[{"components":[{"type":10,"content":"` + half + `"},{"type":10,"content":"` + half + `"}]}]}`
 
 	_, err := ParseDocument(raw)

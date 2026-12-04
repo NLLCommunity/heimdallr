@@ -105,7 +105,7 @@ func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 		var conditionalChanges *model.ConditionalGatekeepSettings
 		switch {
 		case !form.Has("method") || shared.Method == model.GatekeepManual:
-			manual, err = readManualGatekeepForm(form, manual)
+			manual, err = readManualGatekeepForm(form, manual, hideApprovalAttribution)
 			if err != nil {
 				render("Approved message: " + err.Error())
 				return
@@ -170,7 +170,7 @@ func gatekeepMethodValue(method model.GatekeepMethod) model.GatekeepMethod {
 	return method
 }
 
-func readManualGatekeepForm(form url.Values, manual model.ManualGatekeepSettings) (model.ManualGatekeepSettings, error) {
+func readManualGatekeepForm(form url.Values, manual model.ManualGatekeepSettings, hideApprovalAttribution bool) (model.ManualGatekeepSettings, error) {
 	manual.AddPendingRoleOnJoin = form.Get("add_pending_role_on_join") == "true"
 	manual.ApprovedMessage = form.Get("approved_message")
 	manual.ApprovedMessageV2 = form.Get("approved_message_v2") == "true"
@@ -180,7 +180,12 @@ func readManualGatekeepForm(form url.Values, manual model.ManualGatekeepSettings
 		manual.ApprovedMessageV2JSON = preserveV2Json(raw)
 		return manual, nil
 	}
-	value, err := validateAndCompactV2JSON(raw)
+	var annotation string
+	if !hideApprovalAttribution {
+		// Reserve room for the longest possible moderator mention.
+		annotation = gatekeep.ModeratorApprovalLabel(^snowflake.ID(0))
+	}
+	value, err := validateAndCompactV2JSON(raw, annotation)
 	if err != nil {
 		return manual, err
 	}
@@ -250,25 +255,10 @@ func readGatekeepNotice(form url.Values, prefix string, client *bot.Client, guil
 		notice.Components = ""
 		return notice, nil
 	}
-	var items []json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &items); err != nil || items == nil {
-		return notice, errors.New("V2 components must be a JSON array")
-	}
-	if len(items) == 0 {
-		notice.Components = "[]"
-		return notice, nil
-	}
-	compact, err := validateAndCompactV2JSON(raw)
+	compact, err := compactV2JSON(raw, true)
 	if err != nil {
 		return notice, err
 	}
 	notice.Components = compact
-	if !notice.UseV2 {
-		draft := notice
-		draft.UseV2 = true
-		if err := gatekeep.ValidateNoticeSize(draft, ""); err != nil {
-			return notice, err
-		}
-	}
 	return notice, nil
 }

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/NLLCommunity/heimdallr/utils"
 )
 
 func parseAny(t *testing.T, s string) any {
@@ -16,74 +18,25 @@ func parseAny(t *testing.T, s string) any {
 	return v
 }
 
-func TestComponentCount_LeafIsOne(t *testing.T) {
-	tx := parseAny(t, `{"type":10,"content":"hello"}`)
-	assert.Equal(t, 1, componentCount(tx))
-}
-
-func TestComponentCount_ContainerCountsItself(t *testing.T) {
-	c := parseAny(t, `{"type":17,"components":[{"type":10,"content":"a"},{"type":10,"content":"b"}]}`)
-	assert.Equal(t, 3, componentCount(c))
-}
-
-func TestComponentCount_SectionWithAccessory(t *testing.T) {
-	s := parseAny(t, `{"type":9,"components":[{"type":10,"content":"x"}],"accessory":{"type":11,"media":{"url":"http://e.com/a.png"}}}`)
-	assert.Equal(t, 3, componentCount(s))
-}
-
-func TestTextDisplayCharCount_TextDisplay(t *testing.T) {
-	tx := parseAny(t, `{"type":10,"content":"hello world"}`)
-	assert.Equal(t, 11, textDisplayCharCount(tx))
-}
-
-func TestTextDisplayCharCount_NonTextIsZero(t *testing.T) {
-	sep := parseAny(t, `{"type":14,"divider":true}`)
-	assert.Equal(t, 0, textDisplayCharCount(sep))
-}
-
-func TestTextDisplayCharCount_RecursesIntoContainer(t *testing.T) {
-	c := parseAny(t, `{"type":17,"components":[{"type":10,"content":"abc"},{"type":10,"content":"de"}]}`)
-	assert.Equal(t, 5, textDisplayCharCount(c))
-}
-
-func TestTextDisplayCharCount_RecursesIntoSection(t *testing.T) {
-	s := parseAny(t, `{"type":9,"components":[{"type":10,"content":"hello"}],"accessory":{"type":11,"media":{"url":"http://e.com/a.png"}}}`)
-	assert.Equal(t, 5, textDisplayCharCount(s))
-}
-
-func TestMediaItemCount_GalleryReturnsLen(t *testing.T) {
-	g := parseAny(t, `{"type":12,"items":[{"media":{"url":"http://e.com/1.png"}},{"media":{"url":"http://e.com/2.png"}}]}`)
-	assert.Equal(t, 2, mediaItemCount(g))
-}
-
-func TestMediaItemCount_TextDisplayIsZero(t *testing.T) {
-	tx := parseAny(t, `{"type":10,"content":"hi"}`)
-	assert.Equal(t, 0, mediaItemCount(tx))
-}
-
-func TestMediaItemCount_RecursesIntoContainer(t *testing.T) {
-	c := parseAny(t, `{"type":17,"components":[{"type":12,"items":[{"media":{"url":"http://e.com/a.png"}}]}]}`)
-	assert.Equal(t, 1, mediaItemCount(c))
-}
-
 func TestValidateComponent_OkForSmallText(t *testing.T) {
 	tx := parseAny(t, `{"type":10,"content":"short"}`)
-	assert.NoError(t, validateComponent(tx))
+	_, err := Plan([]any{tx})
+	assert.NoError(t, err)
 }
 
 func TestValidateComponent_RejectsOversizedTextDisplay(t *testing.T) {
-	big := make([]byte, maxTextDisplayCharsTotal+1)
+	big := make([]byte, utils.MaxV2TextChars+1)
 	for i := range big {
 		big[i] = 'x'
 	}
 	tx := parseAny(t, `{"type":10,"content":"`+string(big)+`"}`)
-	err := validateComponent(tx)
+	_, err := Plan([]any{tx})
 	assert.Error(t, err)
 }
 
 func TestValidateComponent_RejectsMissingType(t *testing.T) {
 	tx := parseAny(t, `{"content":"hi"}`)
-	err := validateComponent(tx)
+	_, err := Plan([]any{tx})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "type")
 	}
@@ -91,7 +44,7 @@ func TestValidateComponent_RejectsMissingType(t *testing.T) {
 
 func TestValidateComponent_RejectsUnknownType(t *testing.T) {
 	tx := parseAny(t, `{"type":999,"content":"hi"}`)
-	err := validateComponent(tx)
+	_, err := Plan([]any{tx})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "999")
 	}
@@ -102,7 +55,7 @@ func TestValidateComponent_RejectsTopLevelButton(t *testing.T) {
 	// accessory. A top-level button would be silently dropped by disgo at
 	// publish; reject at save instead.
 	tx := parseAny(t, `{"type":2,"label":"x","style":5,"url":"https://e.com"}`)
-	err := validateComponent(tx)
+	_, err := Plan([]any{tx})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "top-level")
 	}
@@ -110,7 +63,7 @@ func TestValidateComponent_RejectsTopLevelButton(t *testing.T) {
 
 func TestValidateComponent_RejectsNestedUnknownType(t *testing.T) {
 	c := parseAny(t, `{"type":17,"components":[{"type":42,"content":"weird"}]}`)
-	err := validateComponent(c)
+	_, err := Plan([]any{c})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "42")
 	}
@@ -121,7 +74,7 @@ func TestValidateComponent_RejectsUnknownTypeNestedInAccessory(t *testing.T) {
 	// unknown nested type must still be rejected — walkNestedTypes recurses
 	// into accessories.
 	s := parseAny(t, `{"type":9,"components":[{"type":10,"content":"x"}],"accessory":{"type":11,"components":[{"type":42,"content":"weird"}]}}`)
-	err := validateComponent(s)
+	_, err := Plan([]any{s})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "42")
 	}
@@ -130,7 +83,7 @@ func TestValidateComponent_RejectsUnknownTypeNestedInAccessory(t *testing.T) {
 func TestValidateComponent_RejectsFractionalType(t *testing.T) {
 	// 10.9 must not be silently truncated to 10 (text_display).
 	tx := parseAny(t, `{"type":10.9,"content":"hi"}`)
-	err := validateComponent(tx)
+	_, err := Plan([]any{tx})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "integer")
 	}
@@ -138,19 +91,19 @@ func TestValidateComponent_RejectsFractionalType(t *testing.T) {
 
 func TestValidateComponent_RejectsFractionalNestedType(t *testing.T) {
 	c := parseAny(t, `{"type":17,"components":[{"type":10.5,"content":"hi"}]}`)
-	err := validateComponent(c)
+	_, err := Plan([]any{c})
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "integer")
 	}
 }
 
 func TestValidateComponent_RejectsTooManyMediaInGallery(t *testing.T) {
-	items := make([]map[string]any, maxMediaItemsTotal+1)
+	items := make([]map[string]any, utils.MaxV2MediaItems+1)
 	for i := range items {
 		items[i] = map[string]any{"media": map[string]any{"url": "http://e.com/x.png"}}
 	}
 	g := map[string]any{"type": float64(typeMediaGallery), "items": toAnySlice(items)}
-	err := validateComponent(g)
+	_, err := Plan([]any{g})
 	assert.Error(t, err)
 }
 
@@ -190,7 +143,7 @@ func TestPlan_PacksMultipleComponentsIntoOneMessage(t *testing.T) {
 }
 
 func TestPlan_SplitsOnCharLimit(t *testing.T) {
-	half := make([]byte, maxTextDisplayCharsTotal/2+10)
+	half := make([]byte, utils.MaxV2TextChars/2+10)
 	for i := range half {
 		half[i] = 'x'
 	}
@@ -205,19 +158,19 @@ func TestPlan_SplitsOnCharLimit(t *testing.T) {
 
 func TestPlan_SplitsOnComponentCountLimit(t *testing.T) {
 	mk := func() any { return map[string]any{"type": float64(typeTextDisplay), "content": "a"} }
-	in := make([]any, maxComponentsPerMessage+1)
+	in := make([]any, utils.MaxV2Components+1)
 	for i := range in {
 		in[i] = mk()
 	}
 	chunks, err := Plan(in)
 	assert.NoError(t, err)
 	assert.Len(t, chunks, 2)
-	assert.Len(t, chunks[0], maxComponentsPerMessage)
+	assert.Len(t, chunks[0], utils.MaxV2Components)
 	assert.Len(t, chunks[1], 1)
 }
 
 func TestPlan_RejectsSingleOversizedComponent(t *testing.T) {
-	big := make([]byte, maxTextDisplayCharsTotal+1)
+	big := make([]byte, utils.MaxV2TextChars+1)
 	for i := range big {
 		big[i] = 'x'
 	}

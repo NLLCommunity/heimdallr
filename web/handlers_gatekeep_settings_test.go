@@ -113,6 +113,22 @@ func TestGatekeepDashboardPersistsApprovalAttribution(t *testing.T) {
 	require.Contains(t, gatekeepSettingsRequest(client, nil).Body.String(), checkbox+` checked`)
 }
 
+func TestManualGatekeepV2ReservesRoomForApprovalAttribution(t *testing.T) {
+	client := setupGatekeepSettingsTest(t)
+	layout := "[" + strings.Repeat(`{"type":10,"content":"Welcome"},`, 39) + `{"type":10,"content":"Welcome"}]`
+	form := url.Values{
+		"method": {"manual"}, "pending_role": {"21"}, "approved_role": {"22"},
+		"approved_message_v2": {"true"}, "approved_message_v2_json": {layout},
+	}
+	require.Contains(t, gatekeepSettingsRequest(client, form).Body.String(), "V2 message exceeds 40 components")
+	form.Set("show_approval_attribution", "false")
+	require.Contains(t, gatekeepSettingsRequest(client, form).Body.String(), "data-save-success")
+	shared, manual, err := model.GetGatekeepConfiguration(10)
+	require.NoError(t, err)
+	require.True(t, shared.HideApprovalAttribution)
+	require.Equal(t, layout, manual.ApprovedMessageV2JSON)
+}
+
 func TestConditionalGatekeepDashboardSettings(t *testing.T) {
 	client := setupGatekeepSettingsTest(t)
 	form := url.Values{

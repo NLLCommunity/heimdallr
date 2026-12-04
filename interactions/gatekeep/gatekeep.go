@@ -132,7 +132,7 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 
 	var annotation string
 	if !settings.HideApprovalAttribution {
-		annotation = fmt.Sprintf("-# Approved by %s", e.User().Mention())
+		annotation = admission.ModeratorApprovalLabel(e.User().ID)
 	}
 	if isConditional {
 		if err := admission.SendNotice(e.Client(), guild.ID, member.Member, policy.Admission, annotation); err != nil {

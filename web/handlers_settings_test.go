@@ -1,13 +1,17 @@
 package web
 
 import (
-	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/web/templates/components"
 )
 
@@ -58,15 +62,23 @@ func TestValidateAndCompactV2JSON(t *testing.T) {
 			in:      "not json at all",
 			wantErr: true,
 		},
+		{
+			name:    "invalid Text Display is rejected",
+			in:      `[{"type":10,"content":42}]`,
+			wantErr: true,
+		},
+		{
+			name:    "oversized Text Display is rejected",
+			in:      `[{"type":10,"content":"` + strings.Repeat("x", 4001) + `"}]`,
+			wantErr: true,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := validateAndCompactV2JSON(tc.in)
+			got, err := validateAndCompactV2JSON(tc.in, "")
 			if tc.wantErr {
 				assert.Error(t, err)
-				assert.True(t, errors.Is(err, errInvalidV2JSON),
-					"all validation errors should wrap errInvalidV2JSON; got %v", err)
 				assert.Empty(t, got)
 				return
 			}
@@ -80,12 +92,34 @@ func TestValidateAndCompactV2JSON(t *testing.T) {
 // to float64 and silently lose precision. Decoding into []json.RawMessage —
 // what validateAndCompactV2JSON does — must round-trip them verbatim.
 func TestValidateAndCompactV2JSON_PreservesLargeIntegers(t *testing.T) {
-	in := `[{"id":1234567890123456789,"channel_id":987654321098765432}]`
-	got, err := validateAndCompactV2JSON(in)
+	in := `[{"type":10,"content":"hello","id":1234567890123456789}]`
+	got, err := validateAndCompactV2JSON(in, "")
 	assert.NoError(t, err)
-	assert.Contains(t, got, "1234567890123456789",
-		"snowflake-sized integer must round-trip without precision loss")
-	assert.Contains(t, got, "987654321098765432")
+	assert.Equal(t, in, got, "snowflake-sized integers must round-trip without precision loss")
+}
+
+func TestJoinLeaveSettingsRejectInvalidV2Components(t *testing.T) {
+	client := setupBirthdayWebTest(t)
+	handler := handleSaveJoinLeave(client)
+	for _, field := range []string{"join_message", "leave_message"} {
+		t.Run(field, func(t *testing.T) {
+			invalid := url.Values{
+				"join_message":     {"Should not be saved"},
+				field + "_v2":      {"true"},
+				field + "_v2_json": {`[{"type":10,"content":42}]`},
+			}
+			request := httptest.NewRequest(http.MethodPost, "/guild/10/settings/join-leave", strings.NewReader(invalid.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			request.SetPathValue("id", "10")
+			request = request.WithContext(setSession(request.Context(), &model.DashboardSession{UserID: 20}))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			require.Contains(t, response.Body.String(), `role="alert"`)
+			settings, err := model.GetGuildSettings(10)
+			require.NoError(t, err)
+			require.NotEqual(t, invalid.Get("join_message"), settings.JoinMessage)
+		})
+	}
 }
 
 func TestPreserveV2Json(t *testing.T) {
