@@ -133,25 +133,21 @@ func TestRuleContextUsesGuildHistoryAndJoinTime(t *testing.T) {
 	member.CommunicationDisabledUntil = new(now.Add(time.Hour))
 	require.True(t, passes(`last_timeout_at() == nil && member.is_timed_out && member.timeout_until > now()`))
 
-	for _, tc := range []struct {
-		index int
-		value string
-		admit bool
-	}{
-		{0, "30", false}, {0, "29.9", true},
-		{1, `"eXAMPLE"`, false}, {1, `"example's \"friend\""`, true},
-		{2, `"(?i)^EXAMPLE$"`, false}, {2, `"^EXAMPLE$"`, true},
-		{3, "1.05", true}, {3, "0.95", false}, {4, "", true},
-	} {
-		template := RuleTemplates[tc.index]
-		require.Equal(t, tc.admit, passes(strings.Replace(template.Expression, TemplateValue, tc.value, 1)), template.Name)
+	for i, admit := range []bool{false, false, false, true, true} {
+		template := RuleTemplates[i]
+		require.Equal(t, admit, passes(template.Expression), template.Name)
 	}
+	require.True(t, passes(strings.Replace(RuleTemplates[0].Expression, "30", "29.9", 1)))
+	require.False(t, passes(strings.Replace(RuleTemplates[3].Expression, "1", "0.95", 1)))
+	exact, pattern := RuleTemplates[1].Expression, RuleTemplates[2].Expression
+	require.True(t, passes(strings.Replace(exact, `"example"`, `"example's \"friend\""`, 1)))
+	require.True(t, passes(strings.Replace(pattern, `"(?i)^example$"`, `"^EXAMPLE$"`, 1)))
 	member.User.GlobalName = new("Different")
 	member.Nick = new("Guild name")
-	require.False(t, passes(strings.Replace(RuleTemplates[1].Expression, TemplateValue, `"different"`, 1)))
-	require.False(t, passes(strings.Replace(RuleTemplates[2].Expression, TemplateValue, `"^Guild"`, 1)))
+	require.False(t, passes(strings.Replace(exact, `"example"`, `"different"`, 1)))
+	require.False(t, passes(strings.Replace(pattern, `"(?i)^example$"`, `"^Guild"`, 1)))
 	member.User.GlobalName = new("Οδυσσεύς")
-	require.False(t, passes(strings.Replace(RuleTemplates[1].Expression, TemplateValue, `"ΟΔΥΣΣΕΎΣ"`, 1)))
+	require.False(t, passes(strings.Replace(exact, `"example"`, `"ΟΔΥΣΣΕΎΣ"`, 1)))
 	require.NoError(t, model.RecordGatekeepKick(guildID, userID, now))
 	require.False(t, passes(RuleTemplates[4].Expression))
 }

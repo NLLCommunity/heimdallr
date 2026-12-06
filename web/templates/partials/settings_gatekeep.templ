@@ -114,33 +114,21 @@ templ ConditionalGatekeepFields(data GatekeepData) {
 			</fieldset>
 		</template>
 		<input type="hidden" name="conditional_rules" value={ initialV2Json(data.RulesJSON) } x-bind:value="serializeRules()"/>
-		<div class="grid">
-			<label>
-				Rule template
-				<select x-on:change="selectTemplate($event.target.selectedOptions[0])" x-ref="templates">
-					for _, choice := range gatekeep.RuleTemplates {
-						<option
-							value={ choice.Name }
-							data-expression={ choice.Expression }
-							data-label={ choice.InputLabel }
-							data-default={ choice.Default }
-							data-numeric={ boolStr(choice.Numeric) }
-						>{ choice.Name }</option>
-					}
-				</select>
-			</label>
-			<label x-show="inputLabel">
-				<span x-text="inputLabel"></span>
-				<input x-bind:type="numeric ? 'number' : 'text'" min="0" step="any" x-model="argument" autocomplete="off"/>
-			</label>
-		</div>
+		<label>
+			Rule template
+			<select x-ref="templates">
+				for _, choice := range gatekeep.RuleTemplates {
+					<option value={ choice.Name } data-expression={ choice.Expression }>{ choice.Name }</option>
+				}
+			</select>
+		</label>
 		<p><small>Name exclusions check the username, global display name, and server nickname. Any match sends the member to review.</small></p>
 		<div class="grid">
 			<button
 				class="secondary outline"
 				type="button"
 				x-on:click="insertTemplate(); $dispatch('input')"
-				x-bind:disabled="atRuleLimit() || !validArgument()"
+				x-bind:disabled="atRuleLimit()"
 			>Insert template</button>
 			<button
 				class="secondary outline"

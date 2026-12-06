@@ -3,34 +3,14 @@ document.addEventListener('alpine:init', () => {
     rules: [],
     nextKey: 0,
     maxRules: 0,
-    template: '',
-    templateName: '',
-    inputLabel: '',
-    numeric: false,
-    argument: '',
 
     init() {
       this.rules = JSON.parse(this.$el.dataset.rules).map(rule => ({ ...rule, key: this.nextKey++ }));
       this.maxRules = Number(this.$el.dataset.maxRules);
-      this.selectTemplate(this.$refs.templates.selectedOptions[0]);
-    },
-
-    selectTemplate(option) {
-      this.template = option.dataset.expression;
-      this.templateName = option.value;
-      this.inputLabel = option.dataset.label;
-      this.numeric = option.dataset.numeric === 'true';
-      this.argument = option.dataset.default;
     },
 
     atRuleLimit() {
       return this.rules.length >= this.maxRules;
-    },
-
-    validArgument() {
-      if (!this.inputLabel) return true;
-      const value = String(this.argument).trim();
-      return value !== '' && (!this.numeric || (Number.isFinite(Number(value)) && Number(value) >= 0));
     },
 
     addRule(name = '', expression = '') {
@@ -39,10 +19,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     insertTemplate() {
-      if (!this.validArgument()) return;
-      const argument = this.numeric ? Number(this.argument) : String(this.argument);
-      const expression = this.template.replace('{{value}}', () => JSON.stringify(argument));
-      this.addRule(this.templateName, expression);
+      const option = this.$refs.templates.selectedOptions[0];
+      this.addRule(option.value, option.dataset.expression);
     },
 
     serializeRules() {

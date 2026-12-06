@@ -125,16 +125,13 @@ test('Conditional rule templates and an empty V2 notice submit together', async 
     await expect(placeholderHelp.getByText('{{User.Mention}}', {exact:true})).toBeVisible();
     await expect(placeholderHelp.getByText('{{Server.Name}}', {exact:true})).toBeVisible();
     await expect(gate.getByText(/Any match sends the member to review/)).toBeVisible();
-    const ruleTemplate = gate.getByLabel('Rule template');
-    await ruleTemplate.selectOption('Exclude name pattern');
-    await expect(gate.getByLabel('Regex pattern to exclude')).toBeVisible();
-    await ruleTemplate.selectOption('Exclude exact name');
-    await gate.getByLabel('Exact name to exclude').fill('text "with" quotes and $&');
+    await gate.getByLabel('Rule template').selectOption('Exclude exact name');
     await gate.getByRole('button', {name:'Insert template'}).click();
     const expression = gate.getByLabel('Expr expression');
-    await expect(expression).toHaveValue(/^none\(/);
-    assert.ok((await expression.inputValue()).includes(JSON.stringify('text "with" quotes and $&')));
-    await expression.fill('!member.did_rejoin || member.account_age_days > 30');
+    const defaultExpression = 'none([member.username, member.display_name, member.nickname], # != "" && equal_fold(#, "example"))';
+    await expect(expression).toHaveValue(defaultExpression);
+    const editedExpression = defaultExpression + ' && !member.did_rejoin';
+    await expression.fill(editedExpression);
     const notices = gate.getByRole('switch', {name:'Use V2 components'});
     await notices.first().check();
     await gate.getByRole('switch', {name:'Alert moderators about failed kick-history or infraction-score rules'}).check();
@@ -146,7 +143,7 @@ test('Conditional rule templates and an empty V2 notice submit together', async 
     const { body } = submissions[0];
     assert.equal(body.method, 'conditional');
     assert.deepEqual(JSON.parse(body.conditional_rules), [
-      {name:'Exclude exact name',expression:'!member.did_rejoin || member.account_age_days > 30',enabled:true},
+      {name:'Exclude exact name',expression:editedExpression,enabled:true},
     ]);
     assert.equal(body.pending_notice_v2, 'true');
     assert.deepEqual(JSON.parse(body.pending_notice_v2_json), []);
