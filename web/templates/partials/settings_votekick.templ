@@ -1,0 +1,73 @@
+package partials
+
+import (
+	"strconv"
+
+	"github.com/NLLCommunity/heimdallr/model"
+	"github.com/NLLCommunity/heimdallr/web/templates/components"
+)
+
+type VotekickData struct {
+	Settings model.VotekickSettings
+	CanEditPeriod bool
+	SaveSuccess bool
+	SaveError string
+}
+
+templ SettingsVotekick(data VotekickData) {
+	<section id="votekick">
+		<h3>Vote Kick</h3>
+		<form
+			method="POST"
+			action={ templ.SafeURL("/guild/" + data.Settings.GuildID.String() + "/settings/votekick") }
+			hx-post={ "/guild/" + data.Settings.GuildID.String() + "/settings/votekick" }
+			hx-target="#votekick"
+			hx-swap="outerHTML"
+			x-data="formTracker()" @input="checkDirty()" @change="checkDirty()"
+		>
+			if data.SaveSuccess {
+				@components.SaveSuccessMarker()
+			}
+			if data.SaveError != "" {
+				@components.AlertError(data.SaveError)
+			}
+			@components.ToggleField("enabled", "Enable vote kick", "Established members can use /votekick to vote to remove a newcomer. Opening notices go to the moderator channel.", data.Settings.Enabled)
+			{{
+				amount := data.Settings.NewcomerMinutes
+				useHours := amount % 60 == 0
+				if useHours {
+					amount /= 60
+				}
+			}}
+			<fieldset>
+				<legend>Newcomer window</legend>
+				<div class="grid">
+					<div>
+						<label for="votekick-newcomer-amount">Duration</label>
+						<input id="votekick-newcomer-amount" name="newcomer_amount" type="number" min="1" required value={ strconv.Itoa(amount) }/>
+					</div>
+					<div>
+						<label for="votekick-newcomer-unit">Unit</label>
+						<select id="votekick-newcomer-unit" name="newcomer_unit">
+							<option value="hours" selected?={ useHours }>Hours</option>
+							<option value="minutes" selected?={ !useHours }>Minutes</option>
+						</select>
+					</div>
+				</div>
+			</fieldset>
+			<label for="votekick-message-threshold">Messages before the newcomer window starts</label>
+			<input id="votekick-message-threshold" name="message_threshold" type="number" min="0" required value={ strconv.Itoa(data.Settings.MessageThreshold) }/>
+			<small>Use 0 to start the window when a member joins. Threshold changes apply to later joins.</small>
+			<label for="votekick-required-votes">Supporting votes required</label>
+			<input id="votekick-required-votes" name="required_votes" type="number" min="2" required value={ strconv.Itoa(data.Settings.RequiredVotes) }/>
+			<label for="votekick-voting-minutes">Voting period (minutes)</label>
+			if data.CanEditPeriod {
+				<input id="votekick-voting-minutes" name="voting_minutes" type="number" min="1" required value={ strconv.Itoa(data.Settings.VotingMinutes) }/>
+			} else {
+				<input id="votekick-voting-minutes" type="number" readonly value={ strconv.Itoa(data.Settings.VotingMinutes) }/>
+				<small>Only the server owner can change the voting period.</small>
+			}
+			@components.SaveButton()
+		</form>
+	</section>
+}

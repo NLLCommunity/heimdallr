@@ -211,6 +211,12 @@ func handleDashboard(client *bot.Client) http.HandlerFunc {
 			return
 		}
 
+		votekick, err := model.GetVotekickSettings(guildID)
+		if err != nil {
+			http.Error(w, "failed to load votekick settings", http.StatusInternalServerError)
+			return
+		}
+
 		channels := guildChannels(client, guildID)
 		roles := guildRoles(client, guildID)
 
@@ -224,13 +230,14 @@ func handleDashboard(client *bot.Client) http.HandlerFunc {
 			ExtraScripts: []string{"gatekeep-rules.js"},
 		}
 
-		allSections := allSettingsSections(guildIDStr, settings, ms, gatekeepSettingsData(guildIDStr, gatekeep, manual, conditional, roles, channels), channels, roles)
+		votekickData := partials.VotekickData{Settings: votekick, CanEditPeriod: guild.OwnerID == session.UserID}
+		allSections := allSettingsSections(guildIDStr, settings, ms, gatekeepSettingsData(guildIDStr, gatekeep, manual, conditional, roles, channels), votekickData, channels, roles)
 		renderSafe(w, r, pages.Dashboard(nav, guildIDStr, allSections))
 	}
 }
 
-// allSettingsSections renders all 7 settings sections as a single component.
-func allSettingsSections(guildID string, settings *model.GuildSettings, ms *model.ModmailSettings, gatekeep partials.GatekeepData, channels []components.ChannelGroup, roles []components.RoleInfo) templ.Component {
+// allSettingsSections renders the settings sections as a single component.
+func allSettingsSections(guildID string, settings *model.GuildSettings, ms *model.ModmailSettings, gatekeep partials.GatekeepData, votekick partials.VotekickData, channels []components.ChannelGroup, roles []components.RoleInfo) templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 		if err := partials.SettingsModChannel(partials.ModChannelData{
 			GuildID:          guildID,
@@ -248,6 +255,9 @@ func allSettingsSections(guildID string, settings *model.GuildSettings, ms *mode
 			return err
 		}
 		if err := partials.SettingsGatekeep(gatekeep).Render(ctx, w); err != nil {
+			return err
+		}
+		if err := partials.SettingsVotekick(votekick).Render(ctx, w); err != nil {
 			return err
 		}
 		if err := partials.SettingsJoinLeave(partials.JoinLeaveData{

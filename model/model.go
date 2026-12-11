@@ -41,6 +41,8 @@ func InitDB(path string) (*gorm.DB, error) {
 		&ConditionalGatekeepSettings{},
 		&GatekeepOnboarding{},
 		&GatekeepKick{},
+		&VotekickSettings{},
+		&VotekickActivity{},
 		&Birthday{},
 		&ModmailSettings{},
 		&TempBan{},
