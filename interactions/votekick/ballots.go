@@ -2,6 +2,8 @@ package votekick
 
 import (
 	"crypto/rand"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,8 +39,9 @@ const (
 
 type ballotEntry struct {
 	ballot
-	phase ballotPhase
-	votes map[snowflake.ID]struct{}
+	phase  ballotPhase
+	votes  map[snowflake.ID]struct{}
+	notice *moderatorNotice
 }
 
 type ballotStore struct {
@@ -86,7 +89,7 @@ func (s *ballotStore) reserve(settings model.VotekickSettings, targetID, openerI
 	return b, true, false
 }
 
-func (s *ballotStore) activate(settings model.VotekickSettings, id string, now time.Time) bool {
+func (s *ballotStore) activate(settings model.VotekickSettings, id string, notice *moderatorNotice, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(settings, now)
@@ -97,6 +100,7 @@ func (s *ballotStore) activate(settings model.VotekickSettings, id string, now t
 	}
 	entry.phase = ballotActive
 	entry.votes = map[snowflake.ID]struct{}{entry.openerID: {}}
+	entry.notice = notice
 	return true
 }
 
@@ -134,8 +138,10 @@ const (
 )
 
 type voteResult struct {
-	status voteStatus
-	ballot ballot
+	status   voteStatus
+	ballot   ballot
+	notice   *moderatorNotice
+	voterIDs []snowflake.ID
 }
 
 func (s *ballotStore) cast(settings model.VotekickSettings, id string, member *discord.Member, now time.Time) voteResult {
@@ -151,9 +157,13 @@ func (s *ballotStore) cast(settings model.VotekickSettings, id string, member *d
 		return voteResult{status: voteDuplicate}
 	}
 	entry.votes[member.User.ID] = struct{}{}
-	if len(entry.votes) < entry.requiredVotes {
-		return voteResult{status: voteRecorded}
+	result := voteResult{
+		status: voteRecorded, ballot: entry.ballot, notice: entry.notice,
+		voterIDs: slices.Sorted(maps.Keys(entry.votes)),
 	}
-	entry.phase = ballotClaimed
-	return voteResult{status: voteClaimed, ballot: entry.ballot}
+	if len(entry.votes) >= entry.requiredVotes {
+		entry.phase = ballotClaimed
+		result.status = voteClaimed
+	}
+	return result
 }

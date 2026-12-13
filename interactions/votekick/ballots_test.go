@@ -27,7 +27,7 @@ func TestBallotReservationKeepsDeadlineAndCountsOneVotePerVoter(t *testing.T) {
 	require.Equal(t, now.Add(6*time.Minute), first.expiresAt)
 	require.Empty(t, store.list(settings, opener, now))
 	require.Equal(t, voteUnavailable, store.cast(settings, first.id, opener, now).status)
-	require.True(t, store.activate(settings, first.id, now))
+	require.True(t, store.activate(settings, first.id, &moderatorNotice{}, now))
 
 	settings.VotingMinutes = 15
 	duplicate, created, active := store.reserve(settings, 31, other.User.ID, targetJoin, now.Add(time.Second))
@@ -52,7 +52,7 @@ func TestBallotControlsEndAtExpiryRestartOrDisable(t *testing.T) {
 	voter := &discord.Member{GuildID: 10, JoinedAt: &joinedAt, User: discord.User{ID: 21}}
 	settings := model.VotekickSettings{GuildID: 10, Enabled: true, NewcomerMinutes: 60, VotingMinutes: 10, RequiredVotes: 2}
 	first, _, _ := store.reserve(settings, 31, voter.User.ID, now, now)
-	require.True(t, store.activate(settings, first.id, now))
+	require.True(t, store.activate(settings, first.id, &moderatorNotice{}, now))
 	require.Equal(t, voteUnavailable, newBallotStore().cast(settings, first.id, voter, now).status)
 	require.Equal(t, voteUnavailable, store.cast(settings, first.id, voter, first.expiresAt).status)
 	require.Empty(t, store.list(settings, voter, first.expiresAt))
@@ -60,7 +60,7 @@ func TestBallotControlsEndAtExpiryRestartOrDisable(t *testing.T) {
 	second, created, _ := store.reserve(settings, 31, voter.User.ID, now, first.expiresAt)
 	require.True(t, created)
 	require.NotEqual(t, first.id, second.id)
-	require.True(t, store.activate(settings, second.id, first.expiresAt))
+	require.True(t, store.activate(settings, second.id, &moderatorNotice{}, first.expiresAt))
 	foreign := settings
 	foreign.GuildID = snowflake.ID(12)
 	require.Equal(t, voteUnavailable, store.cast(foreign, second.id, voter, first.expiresAt).status)

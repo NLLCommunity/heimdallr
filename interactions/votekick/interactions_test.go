@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/bot"
+	"github.com/disgoorg/disgo/cache"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/handler"
@@ -21,6 +23,7 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/NLLCommunity/heimdallr/audit"
 	"github.com/NLLCommunity/heimdallr/gatekeep"
 	"github.com/NLLCommunity/heimdallr/listeners"
 	"github.com/NLLCommunity/heimdallr/model"
@@ -31,18 +34,21 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type discordGuildFixture struct {
-	t             *testing.T
-	mu            sync.Mutex
-	now           time.Time
-	members       map[string]time.Time
-	router        handler.Router
-	client        *bot.Client
-	notices       []discord.MessageCreate
-	noticeFails   bool
-	kickStatus    int
-	kicks         []string
-	responses     map[string]discord.MessageUpdate
-	beforeRequest func(string, *http.Request)
+	t               *testing.T
+	mu              sync.Mutex
+	now             time.Time
+	members         map[string]time.Time
+	router          handler.Router
+	client          *bot.Client
+	notices         []discord.MessageCreate
+	noticeEdits     map[string][]discord.MessageUpdate
+	noticeFails     bool
+	noticeEditFails bool
+	kickStatus      int
+	kicks           []string
+	kickReasons     []string
+	responses       map[string]discord.MessageUpdate
+	beforeRequest   func(string, *http.Request)
 }
 
 func newDiscordGuildFixture(t *testing.T) *discordGuildFixture {
@@ -65,6 +71,7 @@ func newDiscordGuildFixture(t *testing.T) *discordGuildFixture {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	g := &discordGuildFixture{
 		t: t, now: now, router: handler.New(), responses: make(map[string]discord.MessageUpdate),
+		noticeEdits: make(map[string][]discord.MessageUpdate),
 		members: map[string]time.Time{
 			"21": now.AddDate(0, 0, -60), "22": now.AddDate(0, 0, -30), "23": now.AddDate(0, 0, -10),
 			"31": now.AddDate(0, 0, -7), "32": now.Add(-time.Hour),
@@ -104,14 +111,27 @@ func (g *discordGuildFixture) discordRequest(r *http.Request) (*http.Response, e
 		}
 	case r.Method == "GET" && path == "/channels/200":
 		body = `{"id":"200","guild_id":"10","type":0,"name":"moderators"}`
+	case r.Method == "GET" && path == "/users/32":
+		body = `{"id":"32","username":"newcomer"}`
 	case r.Method == "POST" && path == "/channels/200/messages":
 		var notice discord.MessageCreate
 		if err := json.NewDecoder(r.Body).Decode(&notice); err != nil {
 			return nil, err
 		}
 		g.notices = append(g.notices, notice)
+		body = fmt.Sprintf(`{"id":"%d","channel_id":"200"}`, 2000+len(g.notices))
 		if g.noticeFails {
 			status, body = http.StatusForbidden, `{"message":"Missing Permissions","code":50013}`
+		}
+	case r.Method == "PATCH" && strings.HasPrefix(path, "/channels/200/messages/"):
+		var update discord.MessageUpdate
+		if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+			return nil, err
+		}
+		id := strings.TrimPrefix(path, "/channels/200/messages/")
+		g.noticeEdits[id] = append(g.noticeEdits[id], update)
+		if g.noticeEditFails {
+			status, body = http.StatusNotFound, `{"message":"Unknown Message","code":10008}`
 		}
 	case r.Method == "PATCH" && strings.HasPrefix(path, "/webhooks/2/") && strings.HasSuffix(path, "/messages/@original"):
 		token := strings.TrimSuffix(strings.TrimPrefix(path, "/webhooks/2/"), "/messages/@original")
@@ -123,6 +143,11 @@ func (g *discordGuildFixture) discordRequest(r *http.Request) (*http.Response, e
 	case r.Method == "DELETE" && strings.HasPrefix(path, "/guilds/10/members/"):
 		userID := strings.TrimPrefix(path, "/guilds/10/members/")
 		g.kicks = append(g.kicks, userID)
+		reason, err := url.QueryUnescape(r.Header.Get("X-Audit-Log-Reason"))
+		if err != nil {
+			return nil, err
+		}
+		g.kickReasons = append(g.kickReasons, reason)
 		if g.kickStatus != 0 {
 			status, body = g.kickStatus, `{"message":"Removal rejected"}`
 		} else {
@@ -473,4 +498,126 @@ func TestVotekickDoesNotRetryRemoval(t *testing.T) {
 	result := g.click("last-vote", "22", button.CustomID)
 	require.Contains(t, *result.Content, "Discord could not kick")
 	require.Equal(t, []string{"32"}, g.kicks)
+}
+
+func TestVotekickVotersAppearInModeratorNoticeAndKickAudit(t *testing.T) {
+	g := newDiscordGuildFixture(t)
+	settings, err := model.GetVotekickSettings(10)
+	require.NoError(t, err)
+	settings.RequiredVotes = 3
+	require.NoError(t, model.SaveVotekickSettings(settings, true))
+
+	guildSettings, err := model.GetGuildSettings(10)
+	require.NoError(t, err)
+	guildSettings.AuditLogEnabled = true
+	require.NoError(t, model.UpdateGuildSettingsColumns(guildSettings, "AuditLogEnabled"))
+	audit.InvalidateShouldLogCache(10)
+	t.Cleanup(func() { audit.InvalidateShouldLogCache(10) })
+
+	require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
+	button := voteButton(t, g.command("list", "22", ""))
+	tallies := func(want ...string) {
+		t.Helper()
+		edits := g.noticeEdits["2001"]
+		require.Len(t, edits, len(want))
+		for i, roster := range want {
+			require.Contains(t, *edits[i].Content, roster)
+			require.Contains(t, *edits[i].Content, "Vote kick opened for <@32> by <@21>")
+			require.Contains(t, *edits[i].Content, "Voting ends ")
+			require.NotNil(t, edits[i].AllowedMentions)
+			require.Empty(t, edits[i].AllowedMentions.Parse)
+			require.Empty(t, edits[i].AllowedMentions.Users)
+		}
+	}
+	tallies("Votes (1/3): <@21>")
+	require.Contains(t, *g.click("vote-22", "22", button.CustomID).Content, "Your vote was recorded")
+	require.Contains(t, *g.click("retry-22", "22", button.CustomID).Content, "already voted")
+	tallies("Votes (1/3): <@21>", "Votes (2/3): <@21>, <@22>")
+	require.Contains(t, *g.click("vote-23", "23", button.CustomID).Content, "<@32> was kicked")
+	require.Len(t, g.notices, 1)
+	tallies("Votes (1/3): <@21>", "Votes (2/3): <@21>, <@22>", "Votes (3/3): <@21>, <@22>, <@23>")
+
+	require.Equal(t, []string{"32"}, g.kicks)
+	require.Equal(t, []string{"Vote kick passed with 3 votes. Voter IDs: 21, 22, 23"}, g.kickReasons)
+	g.client.Caches = cache.New(cache.WithCaches(cache.FlagMembers))
+	g.client.Caches.AddMember(discord.Member{GuildID: 10, User: discord.User{ID: 20, Username: "heimdallr"}})
+	targetID := snowflake.ID(32)
+	listeners.OnAuditNativeEnrichment(&events.GuildAuditLogEntryCreate{
+		GenericGuild: &events.GenericGuild{
+			GenericEvent: events.NewGenericEvent(g.client, 0, 0), GuildID: 10,
+		},
+		AuditLogEntry: discord.AuditLogEntry{
+			ID: snowflake.New(g.now), UserID: 20, TargetID: &targetID,
+			ActionType: discord.AuditLogEventMemberKick, Reason: &g.kickReasons[0],
+		},
+	})
+	var rows []model.AuditLogEntry
+	require.NoError(t, model.DB.Find(&rows, "guild_id = ?", 10).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, string(audit.EventGuildKick), rows[0].EventType)
+	require.Equal(t, g.kickReasons[0], rows[0].Reason)
+}
+
+func TestVotekickSurvivesModeratorNoticeEditFailure(t *testing.T) {
+	g := newDiscordGuildFixture(t)
+	g.noticeEditFails = true
+	require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
+
+	button := voteButton(t, g.command("list", "22", ""))
+	require.Contains(t, *g.click("vote-22", "22", button.CustomID).Content, "<@32> was kicked")
+	require.Equal(t, []string{"32"}, g.kicks)
+	require.Len(t, g.noticeEdits["2001"], 2)
+}
+
+func TestVotekickDecidingVoteDoesNotWaitForSlowNoticeEdit(t *testing.T) {
+	g := newDiscordGuildFixture(t)
+	settings, err := model.GetVotekickSettings(10)
+	require.NoError(t, err)
+	settings.RequiredVotes = 3
+	require.NoError(t, model.SaveVotekickSettings(settings, true))
+	g.command("open", "21", "32")
+	button := voteButton(t, g.command("list", "22", ""))
+
+	editStarted := make(chan struct{})
+	releaseEdit := make(chan struct{})
+	kickStarted := make(chan struct{})
+	var blockFirstEdit sync.Once
+	g.beforeRequest = func(path string, r *http.Request) {
+		switch {
+		case path == "/channels/200/messages/2001" && r.Method == http.MethodPatch:
+			blockFirstEdit.Do(func() {
+				close(editStarted)
+				<-releaseEdit
+			})
+		case path == "/guilds/10/members/32" && r.Method == http.MethodDelete:
+			close(kickStarted)
+		}
+	}
+	var unblock sync.Once
+	resumeEditing := func() { unblock.Do(func() { close(releaseEdit) }) }
+
+	var votes sync.WaitGroup
+	defer func() {
+		resumeEditing()
+		votes.Wait()
+	}()
+	votes.Go(func() { g.click("vote-22", "22", button.CustomID) })
+	select {
+	case <-editStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second vote did not start editing the moderator notice")
+	}
+	votes.Go(func() { g.click("vote-23", "23", button.CustomID) })
+	select {
+	case <-kickStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("deciding vote did not attempt removal while the edit was pending")
+	}
+	resumeEditing()
+	votes.Wait()
+
+	require.Equal(t, []string{"32"}, g.kicks)
+	edits := g.noticeEdits["2001"]
+	require.Len(t, edits, 3)
+	require.Contains(t, *edits[2].Content, "Votes (3/3): <@21>, <@22>, <@23>")
 }

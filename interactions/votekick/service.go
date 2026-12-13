@@ -89,7 +89,8 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 		return ballot{}, unavailableBallot
 	}
 
-	if err := notifyModerators(api, b); err != nil {
+	notice, err := notifyModerators(api, b)
+	if err != nil {
 		s.ballots.close(b.id)
 		slog.Warn("failed to send votekick opening notice", "guild_id", guildID, "target_id", targetID, "error", err)
 		return ballot{}, "The vote could not open because the moderator channel could not be notified."
@@ -99,10 +100,11 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 		return ballot{}, openerIneligible
 	}
 	settings, problem = votingSettings(guildID)
-	if problem != "" || !s.ballots.activate(settings, b.id, s.now()) {
+	if problem != "" || !s.ballots.activate(settings, b.id, notice, s.now()) {
 		s.ballots.close(b.id)
 		return ballot{}, unavailable
 	}
+	notice.update(api, b, []snowflake.ID{b.openerID})
 	return b, ""
 }
 
@@ -128,32 +130,6 @@ func isNewcomer(guildID snowflake.ID, target *discord.Member, now time.Time, win
 	return eligible
 }
 
-func notifyModerators(api rest.Rest, b ballot) error {
-	settings, err := model.GetGuildSettings(b.guildID)
-	if err != nil {
-		return err
-	}
-	if settings.ModeratorChannel == 0 {
-		return fmt.Errorf("no moderator channel is configured")
-	}
-
-	channel, err := api.GetChannel(settings.ModeratorChannel)
-	if err != nil {
-		return err
-	}
-	guildChannel, ok := channel.(discord.GuildChannel)
-	if !ok || guildChannel.GuildID() != b.guildID ||
-		(channel.Type() != discord.ChannelTypeGuildText && channel.Type() != discord.ChannelTypeGuildNews) {
-		return fmt.Errorf("configured moderator channel is not a text channel in this guild")
-	}
-
-	_, err = api.CreateMessage(settings.ModeratorChannel, discord.NewMessageCreate().
-		WithContentf("Vote kick opened for <@%s> by <@%s>. Voting ends <t:%d:F>.",
-			b.targetID, b.openerID, b.expiresAt.Unix()).
-		WithAllowedMentions(noMentions()))
-	return err
-}
-
 func (s *service) vote(api rest.Rest, guildID, userID snowflake.ID, id string) string {
 	_, problem := votingSettings(guildID)
 	if problem != "" {
@@ -166,19 +142,23 @@ func (s *service) vote(api rest.Rest, guildID, userID snowflake.ID, id string) s
 	}
 
 	result := s.ballots.cast(settings, id, member, s.now())
+	var response string
 	switch result.status {
 	case voteRecorded:
-		return "Your vote was recorded."
+		response = "Your vote was recorded."
 	case voteDuplicate:
 		return "You already voted on this ballot."
 	case voteClaimed:
-		return s.kick(api, result.ballot)
+		reason := result.notice.kickReason(guildID, result.voterIDs)
+		response = s.kick(api, result.ballot, reason)
 	default:
 		return unavailableBallot
 	}
+	result.notice.update(api, result.ballot, result.voterIDs)
+	return response
 }
 
-func (s *service) kick(api rest.Rest, b ballot) string {
+func (s *service) kick(api rest.Rest, b ballot, reason string) string {
 	defer s.ballots.close(b.id)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -197,7 +177,7 @@ func (s *service) kick(api rest.Rest, b ballot) string {
 		attempted = blocked == ""
 		return attempted
 	})
-	err := api.RemoveMember(b.guildID, b.targetID, rest.WithReason("Vote kick ballot reached the required support"), rest.WithCtx(ctx), check)
+	err := api.RemoveMember(b.guildID, b.targetID, rest.WithReason(reason), rest.WithCtx(ctx), check)
 	if blocked != "" {
 		return blocked
 	}
