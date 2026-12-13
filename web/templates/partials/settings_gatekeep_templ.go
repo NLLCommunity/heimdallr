@@ -107,7 +107,7 @@ func SettingsGatekeep(data GatekeepData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = components.ToggleField("show_approval_attribution", "Include approver in approval notices", "Adds an “Approved by” line when a moderator approves a member.", !data.HideApprovalAttribution).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.ToggleField("show_approval_attribution", "Include approver in approval notices", "Adds a line naming the moderator or indicating that Conditional Gatekeep approved the member automatically.", !data.HideApprovalAttribution).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

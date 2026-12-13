@@ -106,9 +106,19 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 		warnedJoinAlert  bool
 		wantFailedChecks bool
 		pendingV2        bool
+		hideAttribution  bool
+		wantAdmission    []discord.LayoutComponent
 		actions          []string
 	}{
-		{name: "automatic approval", rules: []model.GatekeepRule{rule}, roles: []snowflake.ID{20}, actions: []string{"add 30", "remove 20", "message 41"}},
+		{name: "automatic approval", rules: []model.GatekeepRule{rule}, roles: []snowflake.ID{20},
+			actions: []string{"add 30", "remove 20", "message 41"}, wantAdmission: []discord.LayoutComponent{
+				discord.NewTextDisplay("Welcome to Test Guild, <@80>!"),
+				discord.NewTextDisplay("-# Approved automatically by Conditional Gatekeep"),
+			}},
+		{name: "automatic approval with attribution disabled", rules: []model.GatekeepRule{rule}, hideAttribution: true,
+			actions: []string{"add 30", "message 41"}, wantAdmission: []discord.LayoutComponent{
+				discord.NewTextDisplay("Welcome to Test Guild, <@80>!"),
+			}},
 		{name: "unfinished onboarding assigns pending before evaluating", rules: []model.GatekeepRule{rule},
 			flags: discord.MemberFlagStartedOnboarding, actions: []string{"add 20"}},
 		{name: "already completed onboarding evaluates at join", rules: []model.GatekeepRule{rule},
@@ -152,6 +162,7 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 			}
 			require.NoError(t, model.SaveGatekeepConfiguration(guildID, map[string]any{
 				"method": model.GatekeepConditional, "enabled": !tc.disabled, "pending_role": 20, "approved_role": 30,
+				"hide_approval_attribution": tc.hideAttribution,
 			}, nil, &configured))
 			caches := cache.New(cache.WithCaches(cache.FlagGuilds, cache.FlagEmojis))
 			caches.AddGuild(discord.Guild{ID: guildID, OwnerID: 500, Name: "Test Guild"})
@@ -196,9 +207,9 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 				require.NotContains(t, tc.api.messages[0].Content, kickRule.Name)
 				require.NotContains(t, tc.api.messages[0].Content, scoreRule.Name)
 			}
-			if tc.name == "automatic approval" {
+			if tc.wantAdmission != nil {
 				require.True(t, tc.api.messages[0].Flags.Has(discord.MessageFlagIsComponentsV2))
-				require.Equal(t, discord.NewTextDisplay("Welcome to Test Guild, <@80>!"), tc.api.messages[0].Components[0])
+				require.Equal(t, tc.wantAdmission, tc.api.messages[0].Components)
 			}
 		})
 	}

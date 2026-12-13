@@ -50,7 +50,7 @@ templ SettingsGatekeep(data GatekeepData) {
 			@components.ToggleField("enabled", "Enable gatekeep", "", data.Enabled)
 			@components.RoleSelect("pending_role", "Pending role", data.Roles, data.PendingRole)
 			@components.RoleSelect("approved_role", "Approved role", data.Roles, data.ApprovedRole)
-			@components.ToggleField("show_approval_attribution", "Include approver in approval notices", "Adds an “Approved by” line when a moderator approves a member.", !data.HideApprovalAttribution)
+			@components.ToggleField("show_approval_attribution", "Include approver in approval notices", "Adds a line naming the moderator or indicating that Conditional Gatekeep approved the member automatically.", !data.HideApprovalAttribution)
 			<div data-method={ string(data.Method) } x-data="{ method: $el.dataset.method || 'manual' }">
 				<label for="gatekeep_method">Admission method</label>
 				<select id="gatekeep_method" name="method" x-model="method">

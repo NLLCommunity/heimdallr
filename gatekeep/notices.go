@@ -14,7 +14,12 @@ import (
 	"github.com/NLLCommunity/heimdallr/utils"
 )
 
-const AutomaticApprovalLabel = "-# Approved automatically by Conditional Gatekeep"
+func AutomaticApprovalLabel(hideAttribution bool) string {
+	if hideAttribution {
+		return ""
+	}
+	return "-# Approved automatically by Conditional Gatekeep"
+}
 
 func ModeratorApprovalLabel(userID snowflake.ID) string {
 	return "-# Approved by " + discord.UserMention(userID)

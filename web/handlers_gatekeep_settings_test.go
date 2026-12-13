@@ -113,20 +113,37 @@ func TestGatekeepDashboardPersistsApprovalAttribution(t *testing.T) {
 	require.Contains(t, gatekeepSettingsRequest(client, nil).Body.String(), checkbox+` checked`)
 }
 
-func TestManualGatekeepV2ReservesRoomForApprovalAttribution(t *testing.T) {
-	client := setupGatekeepSettingsTest(t)
+func TestGatekeepV2ReservesRoomForApprovalAttribution(t *testing.T) {
 	layout := "[" + strings.Repeat(`{"type":10,"content":"Welcome"},`, 39) + `{"type":10,"content":"Welcome"}]`
-	form := url.Values{
-		"method": {"manual"}, "pending_role": {"21"}, "approved_role": {"22"},
-		"approved_message_v2": {"true"}, "approved_message_v2_json": {layout},
+	for _, tc := range []struct {
+		method model.GatekeepMethod
+		form   url.Values
+	}{
+		{model.GatekeepManual, url.Values{"approved_message_v2": {"true"}, "approved_message_v2_json": {layout}}},
+		{model.GatekeepConditional, url.Values{
+			"conditional_rules": {`[]`}, "admission_notice_channel": {"25"},
+			"admission_notice_v2": {"true"}, "admission_notice_v2_json": {layout},
+		}},
+	} {
+		t.Run(string(tc.method), func(t *testing.T) {
+			client := setupGatekeepSettingsTest(t)
+			tc.form.Set("method", string(tc.method))
+			tc.form.Set("pending_role", "21")
+			tc.form.Set("approved_role", "22")
+			require.Contains(t, gatekeepSettingsRequest(client, tc.form).Body.String(), "V2 message exceeds 40 components")
+
+			tc.form.Set("show_approval_attribution", "false")
+			require.Contains(t, gatekeepSettingsRequest(client, tc.form).Body.String(), "data-save-success")
+			shared, manual, conditional, err := model.GetGatekeepPolicies(10)
+			require.NoError(t, err)
+			require.True(t, shared.HideApprovalAttribution)
+			if tc.method == model.GatekeepConditional {
+				require.Equal(t, layout, conditional.Admission.Components)
+			} else {
+				require.Equal(t, layout, manual.ApprovedMessageV2JSON)
+			}
+		})
 	}
-	require.Contains(t, gatekeepSettingsRequest(client, form).Body.String(), "V2 message exceeds 40 components")
-	form.Set("show_approval_attribution", "false")
-	require.Contains(t, gatekeepSettingsRequest(client, form).Body.String(), "data-save-success")
-	shared, manual, err := model.GetGatekeepConfiguration(10)
-	require.NoError(t, err)
-	require.True(t, shared.HideApprovalAttribution)
-	require.Equal(t, layout, manual.ApprovedMessageV2JSON)
 }
 
 func TestConditionalGatekeepDashboardSettings(t *testing.T) {

@@ -68,12 +68,13 @@ func TestMigratedGatekeepGuildChangesMethodsAndAdmitsMembers(t *testing.T) {
 	join(40, "before-switch")
 	require.Equal(t, []snowflake.ID{21}, api.memberRoles[40])
 
-	response := gatekeepSettingsRequest(client, url.Values{
+	form := url.Values{
 		"method": {"conditional"}, "enabled": {"true"}, "pending_role": {"21"}, "approved_role": {"22"},
 		"conditional_rules":      {`[{"name":"Known account","expression":"member.username == 'known'","enabled":true}]`},
 		"pending_notice_channel": {"25"}, "pending_notice": {"{{User.Mention}}, your join request for {{Server.Name}} is awaiting review."},
 		"admission_notice_channel": {"25"}, "admission_notice": {"Welcome to {{Server.Name}}, {{User.Mention}}!"},
-	})
+	}
+	response := gatekeepSettingsRequest(client, form)
 	require.Contains(t, response.Body.String(), "data-save-success")
 
 	join(41, "unknown")
@@ -81,7 +82,7 @@ func TestMigratedGatekeepGuildChangesMethodsAndAdmitsMembers(t *testing.T) {
 	require.Equal(t, []string{"<@41>, your join request for Test Guild is awaiting review."}, api.notices)
 	join(42, "known")
 	require.Equal(t, []snowflake.ID{22}, api.memberRoles[42])
-	require.Contains(t, api.notices[1], "Welcome to Test Guild, <@42>!")
+	require.Equal(t, "Welcome to Test Guild, <@42>!\n\n-# Approved automatically by Conditional Gatekeep", api.notices[1])
 
 	approve := func(userID snowflake.ID, commandType discord.ApplicationCommandType, handle func(*handler.CommandEvent) error, snapshotRoles ...snowflake.ID) {
 		t.Helper()
@@ -127,6 +128,13 @@ func TestMigratedGatekeepGuildChangesMethodsAndAdmitsMembers(t *testing.T) {
 	approve(42, discord.ApplicationCommandTypeSlash, gatekeep.ApproveSlashCommandHandler, 21)
 	require.Contains(t, api.followup, "already approved")
 	require.Len(t, api.notices, 4)
+
+	form.Set("show_approval_attribution", "false")
+	require.Contains(t, gatekeepSettingsRequest(client, form).Body.String(), "data-save-success")
+	join(44, "known")
+	require.Equal(t, []snowflake.ID{22}, api.memberRoles[44])
+	require.Len(t, api.notices, 5)
+	require.Equal(t, "Welcome to Test Guild, <@44>!", api.notices[4])
 
 	response = gatekeepSettingsRequest(client, url.Values{
 		"method": {"manual"}, "enabled": {"true"}, "pending_role": {"21"}, "approved_role": {"22"},

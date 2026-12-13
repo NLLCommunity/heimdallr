@@ -42,7 +42,8 @@ func applyGatekeep(e *events.GenericGuildMember, shared model.GatekeepSettings, 
 		approved, err := gatekeep.ApproveMember(e.Client().Rest, e.GuildID, e.Member.User.ID, shared,
 			slices.Contains(currentRoles, shared.PendingRole), "Conditional Gatekeep automatic admission")
 		if err == nil {
-			if err := gatekeep.SendNotice(e.Client(), e.GuildID, e.Member, conditional.Admission, gatekeep.AutomaticApprovalLabel); err != nil {
+			annotation := gatekeep.AutomaticApprovalLabel(shared.HideApprovalAttribution)
+			if err := gatekeep.SendNotice(e.Client(), e.GuildID, e.Member, conditional.Admission, annotation); err != nil {
 				slog.Warn("failed to send Gatekeep admission notice", "guild_id", e.GuildID, "user_id", e.Member.User.ID, "error", err)
 			}
 			return nil

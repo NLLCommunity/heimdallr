@@ -117,7 +117,7 @@ func handleSaveGatekeep(client *bot.Client) http.HandlerFunc {
 				"approved_message_v2_json": manual.ApprovedMessageV2JSON,
 			}
 		case form.Has("conditional_rules"):
-			conditional, err = readConditionalGatekeepForm(form, conditional, client, guildID)
+			conditional, err = readConditionalGatekeepForm(form, conditional, client, guildID, hideApprovalAttribution)
 			conditionalChanges = &conditional
 		}
 		if err != nil {
@@ -193,7 +193,7 @@ func readManualGatekeepForm(form url.Values, manual model.ManualGatekeepSettings
 	return manual, nil
 }
 
-func readConditionalGatekeepForm(form url.Values, policy model.ConditionalGatekeepSettings, client *bot.Client, guildID snowflake.ID) (model.ConditionalGatekeepSettings, error) {
+func readConditionalGatekeepForm(form url.Values, policy model.ConditionalGatekeepSettings, client *bot.Client, guildID snowflake.ID, hideApprovalAttribution bool) (model.ConditionalGatekeepSettings, error) {
 	var rules []model.GatekeepRule
 	rulesErr := json.Unmarshal([]byte(form.Get("conditional_rules")), &rules)
 	if rulesErr == nil && rules != nil {
@@ -228,7 +228,9 @@ func readConditionalGatekeepForm(form url.Values, policy model.ConditionalGateke
 	if err := gatekeep.ValidateNoticeSize(policy.Pending, pendingAnnotation); err != nil {
 		return policy, fmt.Errorf("invalid pending-review notice: %w", err)
 	}
-	if err := gatekeep.ValidateNoticeSize(policy.Admission, gatekeep.AutomaticApprovalLabel); err != nil {
+	// The automatic label is longer than any moderator label.
+	admissionAnnotation := gatekeep.AutomaticApprovalLabel(hideApprovalAttribution)
+	if err := gatekeep.ValidateNoticeSize(policy.Admission, admissionAnnotation); err != nil {
 		return policy, fmt.Errorf("invalid admission notice: %w", err)
 	}
 	return policy, nil
