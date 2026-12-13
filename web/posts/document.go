@@ -105,18 +105,7 @@ func (d Document) validateMessages() error {
 		if len(chunks) > 1 {
 			return fmt.Errorf("message %d does not fit in a single Discord message", i+1)
 		}
-		// The Discord parser normalizes some trees in place (notably nested
-		// sections without accessories). Validate a detached JSON copy so merely
-		// loading or saving a draft cannot rewrite editor-authored data.
-		encoded, err := json.Marshal(message.Components)
-		if err != nil {
-			return fmt.Errorf("message %d components cannot be encoded: %w", i+1, err)
-		}
-		var validationCopy []any
-		if err := json.Unmarshal(encoded, &validationCopy); err != nil {
-			return fmt.Errorf("message %d components cannot be copied for validation: %w", i+1, err)
-		}
-		if err := utils.ValidateV2Components(validationCopy); err != nil {
+		if err := utils.ValidateV2Components(message.Components); err != nil {
 			return fmt.Errorf("message %d components fail Discord schema check: %w", i+1, err)
 		}
 	}

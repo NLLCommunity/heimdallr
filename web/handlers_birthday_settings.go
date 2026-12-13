@@ -109,7 +109,7 @@ func handleSaveBirthday(client *bot.Client) http.HandlerFunc {
 		settings.BirthdayMinute = minute
 
 		if settings.BirthdayMessageV2 {
-			compact, err := validateAndCompactV2JSON(v2Raw)
+			compact, err := validateAndCompactV2JSON(v2Raw, "")
 			if err != nil {
 				renderError("Birthday message: " + err.Error() + ".")
 				return

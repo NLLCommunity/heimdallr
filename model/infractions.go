@@ -70,12 +70,17 @@ func GetUserInfractions(guildID, userID snowflake.ID, limit, offset int) ([]Infr
 		return nil, 0, res.Error
 	}
 
-	var count int64 = 0
-	res = DB.Model(&Infraction{}).Where("guild_id = ? AND user_id = ?", guildID, userID).Count(&count)
-	if res.Error != nil {
-		return nil, 0, res.Error
+	count, err := CountUserInfractions(guildID, userID)
+	if err != nil {
+		return nil, 0, err
 	}
 	return infractions, count, nil
+}
+
+func CountUserInfractions(guildID, userID snowflake.ID) (int64, error) {
+	var count int64
+	err := DB.Model(&Infraction{}).Where("guild_id = ? AND user_id = ?", guildID, userID).Count(&count).Error
+	return count, err
 }
 
 var ErrNoSqid = errors.New("no sqid could be decoded")

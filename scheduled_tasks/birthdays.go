@@ -144,7 +144,7 @@ func buildBirthdayMessage(
 ) (discord.MessageCreate, error) {
 	allowedMentions := &discord.AllowedMentions{Users: []snowflake.ID{userID}}
 	if settings.BirthdayMessageV2 {
-		components, err := utils.BuildV2Message(settings.BirthdayMessageV2Json, data, emojiMap)
+		components, err := utils.BuildV2Message(settings.BirthdayMessageV2Json, data, emojiMap, "")
 		if err != nil {
 			return discord.MessageCreate{}, fmt.Errorf("build birthday Components V2 message: %w", err)
 		}
