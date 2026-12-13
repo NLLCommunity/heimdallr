@@ -41,12 +41,11 @@ func votingSettings(guildID snowflake.ID) (model.VotekickSettings, string) {
 }
 
 func (s *service) list(api rest.Rest, guildID, userID snowflake.ID) ([]ballot, string) {
-	settings, problem := votingSettings(guildID)
-	if problem != "" {
+	if _, problem := votingSettings(guildID); problem != "" {
 		return nil, problem
 	}
 	member := currentMember(api, guildID, userID)
-	settings, problem = votingSettings(guildID)
+	settings, problem := votingSettings(guildID)
 	if problem != "" {
 		return nil, problem
 	}

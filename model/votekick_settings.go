@@ -45,13 +45,13 @@ func (s VotekickSettings) Validate() error {
 	const maxMinutes = int64(math.MaxInt64) / int64(time.Minute)
 	switch {
 	case s.NewcomerMinutes <= 0 || int64(s.NewcomerMinutes) > maxMinutes:
-		return errors.New("Enter a positive newcomer window in whole minutes.")
+		return errors.New("newcomer window must be a positive number of whole minutes")
 	case s.MessageThreshold < 0:
-		return errors.New("Enter a message threshold of zero or more.")
+		return errors.New("message threshold must be zero or more")
 	case s.RequiredVotes < 2:
-		return errors.New("A ballot requires at least two supporting votes.")
+		return errors.New("a ballot requires at least two supporting votes")
 	case s.VotingMinutes <= 0 || int64(s.VotingMinutes) > maxMinutes:
-		return errors.New("Enter a positive voting period in whole minutes.")
+		return errors.New("voting period must be a positive number of whole minutes")
 	}
 	return nil
 }

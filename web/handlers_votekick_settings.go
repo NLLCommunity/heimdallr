@@ -114,14 +114,14 @@ func parseNewcomerMinutes(rawAmount, unit string) (int, error) {
 	case "minutes":
 		duration = time.Minute
 	default:
-		return 0, errors.New("Choose hours or minutes for the newcomer window.")
+		return 0, errors.New("choose hours or minutes for the newcomer window")
 	}
 	amount, err := strconv.ParseInt(rawAmount, 10, 64)
 	if err != nil || amount <= 0 {
-		return 0, errors.New("Enter a positive whole number for the newcomer window.")
+		return 0, errors.New("enter a positive whole number for the newcomer window")
 	}
 	if amount > math.MaxInt64/int64(duration) {
-		return 0, errors.New("The newcomer window is too long.")
+		return 0, errors.New("the newcomer window is too long")
 	}
 	return int(amount * int64(duration/time.Minute)), nil
 }
