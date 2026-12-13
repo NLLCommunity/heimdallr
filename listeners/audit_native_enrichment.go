@@ -1,6 +1,7 @@
 package listeners
 
 import (
+	"log/slog"
 	"strconv"
 
 	"github.com/disgoorg/disgo/discord"
@@ -8,6 +9,7 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/NLLCommunity/heimdallr/audit"
+	"github.com/NLLCommunity/heimdallr/model"
 )
 
 // OnAuditNativeEnrichment is a second listener for GuildAuditLogEntryCreate
@@ -40,6 +42,12 @@ func OnAuditNativeEnrichment(e *events.GuildAuditLogEntryCreate) {
 	// on guilds where the bot's member cache hasn't fully populated.
 	if !isHandledAuditAction(entry.ActionType) {
 		return
+	}
+
+	if entry.ActionType == discord.AuditLogEventMemberKick && entry.TargetID != nil {
+		if err := model.RecordGatekeepKick(guildID, *entry.TargetID, entry.ID.Time()); err != nil {
+			slog.Warn("failed to record kick for Gatekeep", "guild_id", guildID, "user_id", *entry.TargetID, "error", err)
+		}
 	}
 
 	actorID := entry.UserID

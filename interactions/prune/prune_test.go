@@ -2,16 +2,103 @@ package prune
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/NLLCommunity/heimdallr/model"
 )
+
+type pruneREST struct {
+	rest.Rest
+	members  []discord.Member
+	followup []discord.MessageCreate
+	removed  []snowflake.ID
+}
+
+func (r *pruneREST) GetMembers(_ snowflake.ID, _ int, _ snowflake.ID, _ ...rest.RequestOpt) ([]discord.Member, error) {
+	return r.members, nil
+}
+
+func (r *pruneREST) GetMember(_, id snowflake.ID, _ ...rest.RequestOpt) (*discord.Member, error) {
+	for _, member := range r.members {
+		if member.User.ID == id {
+			return &member, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown fixture member %d", id)
+}
+
+func (r *pruneREST) RemoveMember(_, id snowflake.ID, _ ...rest.RequestOpt) error {
+	r.removed = append(r.removed, id)
+	return nil
+}
+
+func (r *pruneREST) CreateFollowupMessage(_ snowflake.ID, _ string, message discord.MessageCreate, _ ...rest.RequestOpt) (*discord.Message, error) {
+	r.followup = append(r.followup, message)
+	return &discord.Message{}, nil
+}
+
+func TestPruneUsesDedicatedGatekeepRoles(t *testing.T) {
+	originalDB := model.DB
+	db, err := model.InitDB(filepath.Join(t.TempDir(), "prune.db"))
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		model.DB = originalDB
+		require.NoError(t, sqlDB.Close())
+	})
+	require.NoError(t, model.UpdateGatekeepSettings(10, map[string]any{"pending_role": 20, "approved_role": 30}, nil))
+
+	interaction, err := discord.UnmarshalInteraction([]byte(`{
+		"id":"100","application_id":"110","type":2,"token":"test","guild_id":"10",
+		"data":{"id":"120","name":"prune-pending-members","type":1,"options":[{"name":"days","type":4,"value":2}]}
+	}`))
+	require.NoError(t, err)
+	old := time.Now().Add(-72 * time.Hour)
+	recent := time.Now().Add(-24 * time.Hour)
+	api := &pruneREST{members: []discord.Member{
+		{GuildID: 10, User: discord.User{ID: 101}, JoinedAt: &old, RoleIDs: []snowflake.ID{20}},
+		{GuildID: 10, User: discord.User{ID: 102}, JoinedAt: &old, RoleIDs: []snowflake.ID{20}},
+		{GuildID: 10, User: discord.User{ID: 103}, JoinedAt: &old, RoleIDs: []snowflake.ID{20, 30}},
+		{GuildID: 10, User: discord.User{ID: 104}, JoinedAt: &old},
+		{GuildID: 10, User: discord.User{ID: 105}, JoinedAt: &recent, RoleIDs: []snowflake.ID{20}},
+	}}
+	client := &bot.Client{Rest: api}
+	event := &handler.CommandEvent{ApplicationCommandInteractionCreate: &events.ApplicationCommandInteractionCreate{
+		GenericEvent:                  events.NewGenericEvent(client, 0, 0),
+		ApplicationCommandInteraction: interaction.(discord.ApplicationCommandInteraction),
+		Respond: func(_ discord.InteractionResponseType, _ discord.InteractionResponseData, _ ...rest.RequestOpt) error {
+			return nil
+		},
+	}}
+	require.NoError(t, PruneHandler(event))
+	require.Len(t, api.followup, 2)
+	buttons := componentCustomIDs(t, api.followup[1])
+	require.Len(t, buttons, 2)
+	pruneID, err := uuid.Parse(strings.TrimPrefix(buttons[0], "/button/prune-members/confirm/"))
+	require.NoError(t, err)
+	candidates, err := model.GetMembersToPrune(pruneID, 10)
+	require.NoError(t, err)
+	require.Len(t, candidates, 2)
+	require.ElementsMatch(t, []snowflake.ID{101, 102}, []snowflake.ID{candidates[0].UserID, candidates[1].UserID})
+
+	api.members[1].RoleIDs = nil
+	require.Empty(t, kickMembers(client, 10, pruneID))
+	require.Equal(t, []snowflake.ID{101}, api.removed)
+}
 
 func TestRegisterInstallsPruneRoutes(t *testing.T) {
 	router := handler.New()
