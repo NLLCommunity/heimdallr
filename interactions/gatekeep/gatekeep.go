@@ -80,7 +80,11 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 		return err
 	}
 
-	guildSettings, err := model.GetGuildSettings(guild.ID)
+	settings, manual, err := model.GetGatekeepConfiguration(guild.ID)
+	var guildSettings *model.GuildSettings
+	if err == nil && settings.Enabled {
+		guildSettings, err = model.GetGuildSettings(guild.ID)
+	}
 	if err != nil {
 		slog.ErrorContext(
 			e.Ctx, "Failed to get guild settings.",
@@ -91,7 +95,7 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 		return err
 	}
 
-	if !guildSettings.GatekeepEnabled {
+	if !settings.Enabled {
 		_, err = e.CreateFollowupMessage(interactions.EphemeralMessageContent("Gatekeep is not enabled in this server."))
 		return err
 	}
@@ -100,14 +104,14 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 	hasPendingRole := false
 	for _, roleID := range member.RoleIDs {
 		switch roleID {
-		case guildSettings.GatekeepApprovedRole:
+		case settings.ApprovedRole:
 			hasApprovedRole = true
-		case guildSettings.GatekeepPendingRole:
+		case settings.PendingRole:
 			hasPendingRole = true
 		}
 	}
 
-	if hasApprovedRole && (!hasPendingRole || !guildSettings.GatekeepAddPendingRoleOnJoin) {
+	if hasApprovedRole && (!hasPendingRole || !manual.AddPendingRoleOnJoin) {
 		_, err = e.CreateFollowupMessage(
 			interactions.EphemeralMessageContentf(
 				"User %s is already approved.", member.Mention(),
@@ -116,10 +120,10 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 		return err
 	}
 
-	if guildSettings.GatekeepApprovedRole != 0 {
+	if settings.ApprovedRole != 0 {
 		err = e.Client().Rest.AddMemberRole(
 			guild.ID, member.User.ID,
-			guildSettings.GatekeepApprovedRole,
+			settings.ApprovedRole,
 			rest.WithReason(fmt.Sprintf("Gatekeep approved by: %s (%s)", e.User().Username, e.User().ID)),
 		)
 		if err != nil {
@@ -127,15 +131,15 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 				"Failed to add approved role to user",
 				"guild_id", guild.ID,
 				"user_id", member.User.ID,
-				"role_id", guildSettings.GatekeepApprovedRole,
+				"role_id", settings.ApprovedRole,
 			)
 			return err
 		}
 	}
-	if guildSettings.GatekeepPendingRole != 0 {
+	if settings.PendingRole != 0 {
 		err = e.Client().Rest.RemoveMemberRole(
 			guild.ID, member.User.ID,
-			guildSettings.GatekeepPendingRole,
+			settings.PendingRole,
 			rest.WithReason(fmt.Sprintf("Gatekeep approved by: %s (%s)", e.User().Username, e.User().ID)),
 		)
 		if err != nil {
@@ -143,7 +147,7 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 				"Failed to remove pending role from user",
 				"guild_id", guild.ID,
 				"user_id", member.User.ID,
-				"role_id", guildSettings.GatekeepPendingRole,
+				"role_id", settings.PendingRole,
 			)
 			return err
 		}
@@ -154,8 +158,8 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 		"guild_id", guild.ID,
 	)
 
-	hasV2 := guildSettings.GatekeepApprovedMessageV2 && guildSettings.GatekeepApprovedMessageV2Json != ""
-	hasPlain := guildSettings.GatekeepApprovedMessage != ""
+	hasV2 := manual.ApprovedMessageV2 && manual.ApprovedMessageV2JSON != ""
+	hasPlain := manual.ApprovedMessage != ""
 
 	if !hasV2 && !hasPlain {
 		slog.Info("No approved message set; not sending message.")
@@ -185,13 +189,13 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 	templateData := utils.NewMessageTemplateData(member.Member, guild)
 
 	data := &gatekeepData{
-		approver:      e.User(),
-		client:        e.Client(),
-		guild:         guild,
-		member:        member,
-		guildSettings: guildSettings,
-		templateData:  templateData,
-		channel:       channel,
+		approver:     e.User(),
+		client:       e.Client(),
+		guild:        guild,
+		member:       member,
+		manual:       manual,
+		templateData: templateData,
+		channel:      channel,
 	}
 
 	if hasV2 {
@@ -217,13 +221,13 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 }
 
 type gatekeepData struct {
-	approver      discord.User
-	client        *bot.Client
-	guild         discord.Guild
-	member        discord.ResolvedMember
-	guildSettings *model.GuildSettings
-	templateData  utils.MessageTemplateData
-	channel       snowflake.ID
+	approver     discord.User
+	client       *bot.Client
+	guild        discord.Guild
+	member       discord.ResolvedMember
+	manual       model.ManualGatekeepSettings
+	templateData utils.MessageTemplateData
+	channel      snowflake.ID
 }
 
 // resolveApprovedMessageChannel picks the channel to send the approval
@@ -243,7 +247,7 @@ func resolveApprovedMessageChannel(settings *model.GuildSettings, guild discord.
 func createV1ApprovedMessage(
 	data *gatekeepData,
 ) (m *discord.Message, err error) {
-	contents, renderErr := mustache.RenderRaw(data.guildSettings.GatekeepApprovedMessage, true, data.templateData)
+	contents, renderErr := mustache.RenderRaw(data.manual.ApprovedMessage, true, data.templateData)
 	if renderErr != nil {
 		slog.Warn(
 			"Failed to render approved message template.",
@@ -274,7 +278,7 @@ func createV2ApprovedMessage(
 ) (m *discord.Message, err error) {
 	emojiMap := utils.BuildEmojiMap(data.client, data.guild.ID)
 
-	components, compErr := utils.BuildV2Message(data.guildSettings.GatekeepApprovedMessageV2Json, data.templateData, emojiMap)
+	components, compErr := utils.BuildV2Message(data.manual.ApprovedMessageV2JSON, data.templateData, emojiMap)
 	if compErr != nil {
 		slog.Warn("Failed to build V2 approved message.", "err", compErr)
 		return nil, compErr

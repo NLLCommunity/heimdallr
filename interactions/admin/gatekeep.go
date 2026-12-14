@@ -2,8 +2,10 @@ package admin
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/NLLCommunity/heimdallr/interactions"
 	"github.com/NLLCommunity/heimdallr/model"
@@ -19,104 +21,106 @@ func AdminGatekeepHandler(e *handler.CommandEvent) error {
 		return interactions.ErrEventNoGuildID
 	}
 
-	settings, err := model.GetGuildSettings(guild.ID)
-	if err != nil {
-		return err
-	}
-
 	message := ""
+	sharedChanges := make(map[string]any)
+	manualChanges := make(map[string]any)
 
 	resetOption, hasReset := data.OptString("reset")
 	if hasReset {
 		switch resetOption {
 		case "enabled":
-			settings.GatekeepEnabled = false
+			sharedChanges["enabled"] = false
 			message += "Gatekeep enabled has been reset.\n"
 		case "pending-role":
-			settings.GatekeepPendingRole = 0
+			sharedChanges["pending_role"] = snowflake.ID(0)
 			message += "Gatekeep pending role has been reset.\n"
 		case "approved-role":
-			settings.GatekeepApprovedRole = 0
+			sharedChanges["approved_role"] = snowflake.ID(0)
 			message += "Gatekeep approved role has been reset.\n"
 		case "use-pending-role":
-			settings.GatekeepAddPendingRoleOnJoin = false
+			manualChanges["add_pending_role_on_join"] = false
 			message += "Give pending role on join has been reset.\n"
 		case "all":
-			settings.GatekeepEnabled = false
-			settings.GatekeepPendingRole = 0
-			settings.GatekeepApprovedRole = 0
-			settings.GatekeepAddPendingRoleOnJoin = false
+			sharedChanges["enabled"] = false
+			sharedChanges["pending_role"] = snowflake.ID(0)
+			sharedChanges["approved_role"] = snowflake.ID(0)
+			manualChanges["add_pending_role_on_join"] = false
 			message += "All gatekeep settings have been reset.\n"
 		}
 	}
 
 	enabled, hasEnabled := data.OptBool("enabled")
 	if hasEnabled {
-		settings.GatekeepEnabled = enabled
+		sharedChanges["enabled"] = enabled
 		message += fmt.Sprintf("Gatekeep enabled set to %s\n", utils.Iif(enabled, "yes", "no"))
 	}
 
 	pendingRole, hasPendingRole := data.OptRole("pending-role")
 	if hasPendingRole {
-		settings.GatekeepPendingRole = pendingRole.ID
+		sharedChanges["pending_role"] = pendingRole.ID
 		message += fmt.Sprintf("Gatekeep pending role set to <@&%d>\n", pendingRole.ID)
 	}
 
 	approvedRole, hasApprovedRole := data.OptRole("approved-role")
 	if hasApprovedRole {
-		settings.GatekeepApprovedRole = approvedRole.ID
+		sharedChanges["approved_role"] = approvedRole.ID
 		message += fmt.Sprintf("Gatekeep approved role set to <@&%d>\n", approvedRole.ID)
 	}
 
 	usePendingRole, hasUsePendingRole := data.OptBool("use-pending-role")
 	if hasUsePendingRole {
-		settings.GatekeepAddPendingRoleOnJoin = usePendingRole
+		manualChanges["add_pending_role_on_join"] = usePendingRole
 		message += fmt.Sprintf("Give pending role on join set to %s\n", utils.Iif(usePendingRole, "yes", "no"))
 	}
 
-	if !utils.Any(hasEnabled, hasPendingRole, hasApprovedRole, hasUsePendingRole, hasReset) {
-		return e.CreateMessage(interactions.EphemeralMessageContent(gatekeepInfo(settings)))
+	if !hasReset && len(sharedChanges) == 0 && len(manualChanges) == 0 {
+		settings, manual, err := model.GetGatekeepConfiguration(guild.ID)
+		if err != nil {
+			return err
+		}
+		return e.CreateMessage(interactions.EphemeralMessageContent(gatekeepInfo(settings, manual)))
 	}
 
-	err = model.SetGuildSettings(settings)
-	if err != nil {
+	if err := model.UpdateGatekeepSettings(guild.ID, sharedChanges, manualChanges); err != nil {
 		return err
 	}
-	logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
-		"enabled":                  settings.GatekeepEnabled,
-		"pending_role":             settings.GatekeepPendingRole.String(),
-		"approved_role":            settings.GatekeepApprovedRole.String(),
-		"add_pending_role_on_join": settings.GatekeepAddPendingRoleOnJoin,
-	})
+	auditChanges := maps.Clone(sharedChanges)
+	maps.Copy(auditChanges, manualChanges)
+	for field, value := range auditChanges {
+		if role, ok := value.(snowflake.ID); ok {
+			auditChanges[field] = role.String()
+		}
+	}
+	logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", auditChanges)
 
 	return e.CreateMessage(interactions.EphemeralMessageContent(message))
 }
 
-func gatekeepInfo(settings *model.GuildSettings) string {
+func gatekeepInfo(settings model.GatekeepSettings, manual model.ManualGatekeepSettings) string {
 	gatekeepEnabledInfo := "> This determines whether to enable the gatekeep system."
 	gatekeepEnabled := fmt.Sprintf(
 		"**Gatekeep enabled:** %s\n%s",
-		utils.Iif(settings.GatekeepEnabled, "yes", "no"), gatekeepEnabledInfo,
+		utils.Iif(settings.Enabled, "yes", "no"), gatekeepEnabledInfo,
 	)
 
 	gatekeepPendingRoleInfo := "> This is the role given to users pending approval."
 	gatekeepPendingRole := fmt.Sprintf(
 		"**Gatekeep pending role:** %s\n%s",
-		utils.MentionRoleOrDefault(&settings.GatekeepPendingRole, "not set"),
+		utils.MentionRoleOrDefault(&settings.PendingRole, "not set"),
 		gatekeepPendingRoleInfo,
 	)
 
 	gatekeepApprovedRoleInfo := "> This is the role given to approved users."
 	gatekeepApprovedRole := fmt.Sprintf(
 		"**Gatekeep approved role:** %s\n%s",
-		utils.MentionRoleOrDefault(&settings.GatekeepApprovedRole, "not set"),
+		utils.MentionRoleOrDefault(&settings.ApprovedRole, "not set"),
 		gatekeepApprovedRoleInfo,
 	)
 
 	gatekeepAddPendingRoleOnJoinInfo := "> This determines whether to give the pending role to users when they join."
 	gatekeepAddPendingRoleOnJoin := fmt.Sprintf(
 		"**Give pending role on join:** %s\n%s",
-		utils.Iif(settings.GatekeepAddPendingRoleOnJoin, "yes", "no"), gatekeepAddPendingRoleOnJoinInfo,
+		utils.Iif(manual.AddPendingRoleOnJoin, "yes", "no"), gatekeepAddPendingRoleOnJoinInfo,
 	)
 
 	gatekeepApprovedMessageInfo := "Approved message can be viewed by using the `/admin gatekeep-message` command."
