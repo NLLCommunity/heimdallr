@@ -17,7 +17,6 @@ type ballot struct {
 	id                string
 	guildID, targetID snowflake.ID
 	openerID          snowflake.ID
-	joinedAt          time.Time
 	openedAt          time.Time
 	expiresAt         time.Time
 	window            time.Duration
@@ -67,7 +66,8 @@ func (s *ballotStore) prune(settings model.VotekickSettings, now time.Time) {
 	}
 }
 
-func (s *ballotStore) reserve(settings model.VotekickSettings, targetID, openerID snowflake.ID, joinedAt, now time.Time) (b ballot, created, active bool) {
+// A ballot follows the target within the guild across leaves and rejoins.
+func (s *ballotStore) reserve(settings model.VotekickSettings, targetID, openerID snowflake.ID, now time.Time) (b ballot, created, active bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(settings, now)
@@ -76,12 +76,12 @@ func (s *ballotStore) reserve(settings model.VotekickSettings, targetID, openerI
 		return ballot{}, false, false
 	}
 	for _, entry := range s.entries {
-		if entry.guildID == settings.GuildID && entry.targetID == targetID && entry.joinedAt.Equal(joinedAt) {
+		if entry.guildID == settings.GuildID && entry.targetID == targetID {
 			return entry.ballot, false, entry.phase == ballotActive && entry.disableGeneration == settings.DisableGeneration
 		}
 	}
 	b = ballot{
-		id: rand.Text(), guildID: settings.GuildID, targetID: targetID, openerID: openerID, joinedAt: joinedAt,
+		id: rand.Text(), guildID: settings.GuildID, targetID: targetID, openerID: openerID,
 		openedAt: now, expiresAt: now.Add(settings.VotingPeriod()), window: settings.NewcomerWindow(),
 		requiredVotes: settings.RequiredVotes, disableGeneration: settings.DisableGeneration,
 	}

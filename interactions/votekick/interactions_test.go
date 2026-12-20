@@ -384,9 +384,6 @@ func TestVotekickDoesNotRecordFailedOrExpiredRemoval(t *testing.T) {
 		{"expired", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
 			g.now = g.now.Add(10 * time.Minute)
 		}, "unavailable", 0},
-		{"changed membership", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
-			g.members["32"] = g.now
-		}, "no longer eligible", 0},
 		{"aged out", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
 			g.now = g.now.Add(2 * time.Minute)
 		}, "no longer eligible", 0},
@@ -474,15 +471,36 @@ func (l rateLimiterBeforeRemoval) Wait(ctx context.Context, endpoint *rest.Compi
 	return l.RateLimiter.Wait(ctx, endpoint)
 }
 
+func TestVotekickSurvivesTargetRejoin(t *testing.T) {
+	g := newDiscordGuildFixture(t)
+	require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
+	list := g.command("list", "22", "")
+	button := voteButton(t, list)
+	delete(g.members, "32")
+	require.Equal(t, button.CustomID, voteButton(t, g.command("away", "22", "")).CustomID)
+	g.now = g.now.Add(time.Minute)
+	g.members["32"] = g.now
+	lookup := g.command("lookup", "22", "32")
+	require.Equal(t, button.CustomID, voteButton(t, lookup).CustomID)
+	require.Equal(t, *list.Content, *lookup.Content)
+	require.Len(t, g.notices, 1)
+	require.Contains(t, *g.click("deciding", "22", button.CustomID).Content, "was kicked")
+	require.Equal(t, []string{"32"}, g.kicks)
+	kick, err := model.GetLastRecordedKick(10, 32)
+	require.NoError(t, err)
+	require.NotNil(t, kick)
+}
+
 func TestVotekickRechecksAfterWaitingToSendRemoval(t *testing.T) {
 	g := newDiscordGuildFixture(t)
+	g.members["32"] = g.now.Add(-24*time.Hour + time.Minute)
 	require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
 	button := voteButton(t, g.command("list", "22", ""))
 
 	g.useDiscordREST(rest.WithRateLimiter(rateLimiterBeforeRemoval{
 		RateLimiter: rest.NewRateLimiter(),
 		beforeRemove: func() {
-			g.members["32"] = g.now
+			g.now = g.now.Add(2 * time.Minute)
 		},
 	}))
 	result := g.click("last-vote", "22", button.CustomID)

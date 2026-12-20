@@ -80,7 +80,7 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 	if !isNewcomer(guildID, target, now, settings.NewcomerWindow()) {
 		return ballot{}, "That member is not eligible for a vote kick."
 	}
-	b, created, active := s.ballots.reserve(settings, targetID, userID, *target.JoinedAt, now)
+	b, created, active := s.ballots.reserve(settings, targetID, userID, now)
 	if !created {
 		if active && b.allows(opener) {
 			return b, ""
@@ -192,7 +192,7 @@ func (s *service) kick(api rest.Rest, b ballot, reason string) string {
 
 func (s *service) kickBlockedReason(api rest.Rest, b ballot, requestOpt rest.RequestOpt) string {
 	target := currentTarget(api, b.guildID, b.targetID, requestOpt)
-	if target == nil || !target.JoinedAt.Equal(b.joinedAt) || !isNewcomer(b.guildID, target, s.now(), b.window) {
+	if target == nil || !isNewcomer(b.guildID, target, s.now(), b.window) {
 		return ineligibleTarget
 	}
 	settings, problem := votingSettings(b.guildID)
