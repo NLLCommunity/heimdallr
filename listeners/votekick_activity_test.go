@@ -21,13 +21,15 @@ func TestVotekickActivityStartsAtDistinctThresholdMessage(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close(); model.DB = original })
 
-	joined := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	joined := time.Date(2026, 11, 1, 12, 0, 0, 123456000, time.UTC)
 	user := discord.User{ID: 100}
 	member := discord.Member{User: user, JoinedAt: &joined}
 	settings := model.VotekickSettings{GuildID: 10, Enabled: true, NewcomerMinutes: 1440, MessageThreshold: 2, RequiredVotes: 2, VotingMinutes: 10}
 	require.NoError(t, model.SaveVotekickSettings(settings, true))
 	OnVotekickMemberJoin(&events.GuildMemberJoin{GenericGuildMember: &events.GenericGuildMember{GuildID: 10, Member: member}})
 
+	messageJoin := joined.Truncate(time.Millisecond)
+	member.JoinedAt = &messageJoin
 	dormantUntil := joined.AddDate(0, 0, 14)
 	eligible := func(userID snowflake.ID, join, now time.Time) bool {
 		got, err := model.IsVotekickNewcomer(10, userID, join, now, 24*time.Hour)
@@ -35,6 +37,7 @@ func TestVotekickActivityStartsAtDistinctThresholdMessage(t *testing.T) {
 		return got
 	}
 	require.True(t, eligible(user.ID, joined, dormantUntil))
+	require.True(t, eligible(user.ID, messageJoin, dormantUntil))
 	require.False(t, eligible(99, joined, dormantUntil))
 	require.True(t, eligible(99, joined, joined.Add(time.Hour)))
 

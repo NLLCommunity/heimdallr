@@ -25,7 +25,7 @@ func StartVotekickActivity(guildID, userID snowflake.ID, joinedAt time.Time) err
 	if err != nil {
 		return err
 	}
-	joinedAt = joinedAt.UTC()
+	joinedAt = joinedAt.UTC().Truncate(time.Millisecond)
 	if !settings.Enabled || settings.MessageThreshold <= 0 {
 		return DB.Delete(&VotekickActivity{}, "guild_id = ? AND user_id = ? AND joined_at < ?", guildID, userID, joinedAt).Error
 	}
@@ -40,12 +40,20 @@ func StartVotekickActivity(guildID, userID snowflake.ID, joinedAt time.Time) err
 	}).Create(&activity).Error
 }
 
+// Discord can truncate join times to milliseconds. Match the full millisecond
+// so activity written with higher precision before normalization still counts.
+func votekickMembership(db *gorm.DB, guildID, userID snowflake.ID, joinedAt time.Time) *gorm.DB {
+	start := joinedAt.UTC().Truncate(time.Millisecond)
+	return db.Where("guild_id = ? AND user_id = ? AND joined_at >= ? AND joined_at < ?",
+		guildID, userID, start, start.Add(time.Millisecond))
+}
+
 // EndVotekickActivity uses the join time when the member was cached. A
 // gateway leave without a cached member still identifies the departed user.
 func EndVotekickActivity(guildID, userID snowflake.ID, joinedAt *time.Time) error {
 	query := DB.Where("guild_id = ? AND user_id = ?", guildID, userID)
 	if joinedAt != nil && !joinedAt.IsZero() {
-		query = query.Where("joined_at = ?", joinedAt.UTC())
+		query = votekickMembership(DB, guildID, userID, *joinedAt)
 	}
 	return query.Delete(&VotekickActivity{}).Error
 }
@@ -54,18 +62,19 @@ func RecordVotekickMessage(guildID, userID snowflake.ID, joinedAt time.Time, mes
 	if messageID == 0 || sentAt.Before(joinedAt) {
 		return nil
 	}
-	const pending = "guild_id = ? AND user_id = ? AND joined_at = ? AND clock_start_at IS NULL"
-	identity := []any{guildID, userID, joinedAt.UTC()}
+	pending := func(db *gorm.DB) *gorm.DB {
+		return votekickMembership(db, guildID, userID, joinedAt).Where("clock_start_at IS NULL")
+	}
 	var pendingActivity VotekickActivity
 	// Ordinary traffic usually has no pending activity, so skip the
 	// transaction unless there may be progress to write.
-	result := DB.Select("user_id").Where(pending, identity...).Find(&pendingActivity)
+	result := pending(DB).Select("user_id").Find(&pendingActivity)
 	if result.Error != nil || result.RowsAffected == 0 {
 		return result.Error
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var activity VotekickActivity
-		result := tx.Where(pending, identity...).Find(&activity)
+		result := pending(tx).Find(&activity)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
@@ -90,7 +99,7 @@ func IsVotekickNewcomer(guildID, userID snowflake.ID, joinedAt, now time.Time, w
 		return false, nil
 	}
 	var activity VotekickActivity
-	result := DB.Select("clock_start_at").Find(&activity, "guild_id = ? AND user_id = ? AND joined_at = ?", guildID, userID, joinedAt.UTC())
+	result := votekickMembership(DB, guildID, userID, joinedAt).Select("clock_start_at").Find(&activity)
 	if result.Error != nil {
 		return false, result.Error
 	}
