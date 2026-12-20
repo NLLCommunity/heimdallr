@@ -639,3 +639,23 @@ func TestVotekickDecidingVoteDoesNotWaitForSlowNoticeEdit(t *testing.T) {
 	require.Len(t, edits, 3)
 	require.Contains(t, *edits[2].Content, "Votes (3/3): <@21>, <@22>, <@23>")
 }
+
+func TestVotekickLookupUsesOriginalWindow(t *testing.T) {
+	for _, minutes := range []int{7 * 24 * 60, 30} {
+		t.Run(fmt.Sprint(minutes), func(t *testing.T) {
+			g := newDiscordGuildFixture(t)
+			g.members["22"] = g.now.Add(-48 * time.Hour)
+			require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
+			settings, err := model.GetVotekickSettings(10)
+			require.NoError(t, err)
+			settings.NewcomerMinutes = minutes
+			require.NoError(t, model.SaveVotekickSettings(settings, false))
+
+			button := voteButton(t, g.command("list", "22", ""))
+			lookup := voteButton(t, g.command("lookup", "22", "32"))
+			require.Equal(t, button.CustomID, lookup.CustomID)
+			require.Len(t, g.notices, 1)
+			require.Contains(t, *g.click("vote", "22", lookup.CustomID).Content, "was kicked")
+		})
+	}
+}

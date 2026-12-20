@@ -40,12 +40,17 @@ func votingSettings(guildID snowflake.ID) (model.VotekickSettings, string) {
 	return settings, ""
 }
 
-func (s *service) list(api rest.Rest, guildID, userID snowflake.ID) ([]ballot, string) {
-	if _, problem := votingSettings(guildID); problem != "" {
-		return nil, problem
+func currentVoter(api rest.Rest, guildID, userID snowflake.ID) (*discord.Member, model.VotekickSettings, string) {
+	if settings, problem := votingSettings(guildID); problem != "" {
+		return nil, settings, problem
 	}
 	member := currentMember(api, guildID, userID)
 	settings, problem := votingSettings(guildID)
+	return member, settings, problem
+}
+
+func (s *service) list(api rest.Rest, guildID, userID snowflake.ID) ([]ballot, string) {
+	member, settings, problem := currentVoter(api, guildID, userID)
 	if problem != "" {
 		return nil, problem
 	}
@@ -53,12 +58,18 @@ func (s *service) list(api rest.Rest, guildID, userID snowflake.ID) ([]ballot, s
 }
 
 func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (ballot, string) {
-	settings, problem := votingSettings(guildID)
+	opener, settings, problem := currentVoter(api, guildID, userID)
 	if problem != "" {
 		return ballot{}, problem
 	}
 
-	opener := currentMember(api, guildID, userID)
+	// Existing ballots use their opening window, just like listing and voting.
+	for _, b := range s.ballots.list(settings, opener, s.now()) {
+		if b.targetID == targetID {
+			return b, ""
+		}
+	}
+
 	const openerIneligible = "You are not eligible to open a vote kick for that member."
 	if !voterEligible(opener, guildID, targetID, s.now(), settings.NewcomerWindow()) {
 		return ballot{}, openerIneligible
@@ -130,12 +141,7 @@ func isNewcomer(guildID snowflake.ID, target *discord.Member, now time.Time, win
 }
 
 func (s *service) vote(api rest.Rest, guildID, userID snowflake.ID, id string) string {
-	_, problem := votingSettings(guildID)
-	if problem != "" {
-		return problem
-	}
-	member := currentMember(api, guildID, userID)
-	settings, problem := votingSettings(guildID)
+	member, settings, problem := currentVoter(api, guildID, userID)
 	if problem != "" {
 		return problem
 	}
