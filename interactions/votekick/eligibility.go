@@ -9,17 +9,17 @@ import (
 	"github.com/disgoorg/snowflake/v2"
 )
 
-func currentMember(api rest.Rest, guildID, userID snowflake.ID, opts ...rest.RequestOpt) *discord.Member {
+func currentMember(api rest.Rest, guildID, userID snowflake.ID, opts ...rest.RequestOpt) (member *discord.Member, departed bool) {
 	member, err := api.GetMember(guildID, userID, opts...)
 	if err != nil {
 		slog.Debug("could not verify votekick membership", "guild_id", guildID, "user_id", userID, "error", err)
-		return nil
+		return nil, rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownMember)
 	}
 	if member == nil || member.GuildID != guildID || member.User.ID != userID ||
 		member.JoinedAt == nil || member.JoinedAt.IsZero() {
-		return nil
+		return nil, false
 	}
-	return member
+	return member, false
 }
 
 func voterEligible(member *discord.Member, guildID, targetID snowflake.ID, openedAt time.Time, window time.Duration) bool {

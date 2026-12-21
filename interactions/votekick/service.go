@@ -44,7 +44,7 @@ func currentVoter(api rest.Rest, guildID, userID snowflake.ID) (*discord.Member,
 	if settings, problem := votingSettings(guildID); problem != "" {
 		return nil, settings, problem
 	}
-	member := currentMember(api, guildID, userID)
+	member, _ := currentMember(api, guildID, userID)
 	settings, problem := votingSettings(guildID)
 	return member, settings, problem
 }
@@ -75,7 +75,7 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 		return ballot{}, openerIneligible
 	}
 
-	target := currentTarget(api, guildID, targetID)
+	target, _ := currentTarget(api, guildID, targetID)
 	if target == nil {
 		return ballot{}, "That member is not eligible for a vote kick."
 	}
@@ -105,7 +105,8 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 		slog.Warn("failed to send votekick opening notice", "guild_id", guildID, "target_id", targetID, "error", err)
 		return ballot{}, "The vote could not open because the moderator channel could not be notified."
 	}
-	if !b.allows(currentMember(api, guildID, b.openerID)) {
+	opener, _ = currentMember(api, guildID, b.openerID)
+	if !b.allows(opener) {
 		s.ballots.close(b.id)
 		return ballot{}, openerIneligible
 	}
@@ -118,17 +119,17 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 	return b, ""
 }
 
-func currentTarget(api rest.Rest, guildID, userID snowflake.ID, opts ...rest.RequestOpt) *discord.Member {
+func currentTarget(api rest.Rest, guildID, userID snowflake.ID, opts ...rest.RequestOpt) (member *discord.Member, departed bool) {
 	guild, err := api.GetGuild(guildID, false, opts...)
 	if err != nil {
 		slog.Warn("could not verify votekick target protections", "guild_id", guildID, "error", err)
-		return nil
+		return nil, false
 	}
-	target := currentMember(api, guildID, userID, opts...)
+	target, departed := currentMember(api, guildID, userID, opts...)
 	if !targetUnprotected(guild, target) {
-		return nil
+		return nil, departed
 	}
-	return target
+	return target, false
 }
 
 func isNewcomer(guildID snowflake.ID, target *discord.Member, now time.Time, window time.Duration) bool {
@@ -173,37 +174,46 @@ func (s *service) kick(api rest.Rest, b ballot, reason string) string {
 	// Membership reads use separate GET buckets. Refuse a second dispatch
 	// if the client tries to retry a rate-limited removal.
 	var blocked string
-	attempted := false
+	var attempted, departed bool
 	check := rest.WithCheck(func() bool {
 		if attempted {
 			return false
 		}
-		blocked = s.kickBlockedReason(api, b, rest.WithCtx(ctx))
-		attempted = blocked == ""
+		blocked, departed = s.checkKick(api, b, rest.WithCtx(ctx))
+		attempted = blocked == "" && !departed
 		return attempted
 	})
 	err := api.RemoveMember(b.guildID, b.targetID, rest.WithReason(reason), rest.WithCtx(ctx), check)
 	if blocked != "" {
 		return blocked
 	}
-	if err != nil {
+	// The target can leave between the final membership check and DELETE.
+	// Only Discord's explicit Unknown Member response confirms a departure.
+	departed = departed || (attempted && rest.IsJSONErrorCode(err, rest.JSONErrorCodeUnknownMember))
+	if err != nil && !departed {
 		slog.Warn("Discord rejected votekick removal", "guild_id", b.guildID, "target_id", b.targetID, "error", err)
 		return "The vote passed, but Discord could not kick the member."
 	}
 	if err := model.RecordGatekeepKick(b.guildID, b.targetID, s.now()); err != nil {
-		slog.Error("failed to record successful votekick", "guild_id", b.guildID, "target_id", b.targetID, "error", err)
+		slog.Error("failed to record passed votekick", "guild_id", b.guildID, "target_id", b.targetID, "error", err)
+		if departed {
+			return "The vote passed, but the member had already left and Gatekeep could not record the kick."
+		}
+	}
+	if departed {
+		return "The vote passed. The member had already left, so the kick was recorded for Gatekeep."
 	}
 	return fmt.Sprintf("The vote passed and <@%s> was kicked.", b.targetID)
 }
 
-func (s *service) kickBlockedReason(api rest.Rest, b ballot, requestOpt rest.RequestOpt) string {
-	target := currentTarget(api, b.guildID, b.targetID, requestOpt)
-	if target == nil || !isNewcomer(b.guildID, target, s.now(), b.window) {
-		return ineligibleTarget
+func (s *service) checkKick(api rest.Rest, b ballot, requestOpt rest.RequestOpt) (blocked string, departed bool) {
+	target, departed := currentTarget(api, b.guildID, b.targetID, requestOpt)
+	if !departed && (target == nil || !isNewcomer(b.guildID, target, s.now(), b.window)) {
+		return ineligibleTarget, false
 	}
 	settings, problem := votingSettings(b.guildID)
 	if problem != "" || settings.DisableGeneration != b.disableGeneration {
-		return unavailable
+		return unavailable, false
 	}
-	return ""
+	return "", departed
 }

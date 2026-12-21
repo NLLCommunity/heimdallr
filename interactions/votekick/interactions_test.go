@@ -148,7 +148,9 @@ func (g *discordGuildFixture) discordRequest(r *http.Request) (*http.Response, e
 			return nil, err
 		}
 		g.kickReasons = append(g.kickReasons, reason)
-		if g.kickStatus != 0 {
+		if _, present := g.members[userID]; !present {
+			status, body = http.StatusNotFound, `{"message":"Unknown Member","code":10007}`
+		} else if g.kickStatus != 0 {
 			status, body = g.kickStatus, `{"message":"Removal rejected"}`
 		} else {
 			delete(g.members, userID)
@@ -387,6 +389,9 @@ func TestVotekickDoesNotRecordFailedOrExpiredRemoval(t *testing.T) {
 		{"aged out", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
 			g.now = g.now.Add(2 * time.Minute)
 		}, "no longer eligible", 0},
+		{"unconfirmed absence", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
+			g.kickStatus = http.StatusNotFound
+		}, "Discord could not kick", 1},
 		{"Discord denial", func(_ *testing.T, g *discordGuildFixture, _ discord.ButtonComponent) {
 			g.kickStatus = http.StatusForbidden
 		}, "Discord could not kick", 1},
@@ -656,6 +661,37 @@ func TestVotekickLookupUsesOriginalWindow(t *testing.T) {
 			require.Equal(t, button.CustomID, lookup.CustomID)
 			require.Len(t, g.notices, 1)
 			require.Contains(t, *g.click("vote", "22", lookup.CustomID).Content, "was kicked")
+		})
+	}
+}
+
+func TestVotekickRecordsDepartedTargetForGatekeep(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			g := newDiscordGuildFixture(t)
+			require.Contains(t, *g.command("open", "21", "32").Content, "Your vote was recorded")
+			button := voteButton(t, g.command("list", "22", ""))
+			g.beforeRequest = func(path string, r *http.Request) {
+				if path == "/guilds/10/members/32" && r.Method == method {
+					delete(g.members, "32")
+				}
+			}
+
+			result := g.click("vote", "22", button.CustomID)
+			require.Contains(t, *result.Content, "already left")
+			if method == http.MethodGet {
+				require.Empty(t, g.kicks)
+			} else {
+				require.Equal(t, []string{"32"}, g.kicks)
+			}
+			require.Nil(t, g.command("closed", "22", "").Components)
+			rejoined := g.now.Add(time.Hour)
+			member := discord.Member{GuildID: 10, User: discord.User{ID: 32}, JoinedAt: &rejoined}
+			rules := []model.GatekeepRule{{Name: "Prior kick", Expression: "!has_recorded_kick()", Enabled: true}}
+			decision := gatekeep.EvaluateRules(10, member, rules)
+			require.Empty(t, decision.Errors)
+			require.False(t, decision.Admit)
+			require.Equal(t, []string{"Prior kick"}, decision.FailedPrivateRules)
 		})
 	}
 }
