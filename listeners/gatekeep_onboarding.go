@@ -71,7 +71,7 @@ func OnGatekeepOnboardingUpdate(e *events.GuildMemberUpdate) {
 		return
 	}
 	var failedChecks []string
-	if settings.Method == model.GatekeepConditional && settings.Enabled && !slices.Contains(current.RoleIDs, settings.ApprovedRole) {
+	if settings.Method == model.GatekeepConditional && settings.Enabled {
 		updated := *e.GenericGuildMember
 		updated.Member.JoinedAt = &joinedAt
 		failedChecks = applyGatekeep(&updated, settings, model.ManualGatekeepSettings{}, policy, current.RoleIDs)

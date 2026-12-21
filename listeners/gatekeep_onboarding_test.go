@@ -53,8 +53,10 @@ func TestConditionalGatekeepOnboarding(t *testing.T) {
 		millisecondJoin bool
 		unavailable     bool
 		alreadyApproved bool
+		staleApproval   bool
 		want            []string
 	}{
+		{name: "approval removed since completion update", userID: 87, staleApproval: true, want: []string{"add 20", "add 30", "remove 20", "message 41"}},
 		{name: "with rules screening", userID: 80, screening: true, want: []string{"add 20", "add 30", "remove 20", "message 41"}},
 		{name: "without rules screening, combines moderator alerts", userID: 81, warned: true, want: []string{"add 20", "message 42", "message 43"}},
 		{name: "leave cancels waiting", userID: 82, leaves: true, want: []string{"add 20"}},
@@ -94,6 +96,9 @@ func TestConditionalGatekeepOnboarding(t *testing.T) {
 			event.Member.RoleIDs = []snowflake.ID{20, 100}
 			// The current membership supplies identity and approval status. The rule uses the update's roles.
 			api.member = &discord.Member{User: event.Member.User, JoinedAt: joinedAt, Flags: event.Member.Flags, RoleIDs: []snowflake.ID{20}}
+			if tc.staleApproval {
+				event.Member.RoleIDs = append(event.Member.RoleIDs, 30)
+			}
 			if tc.alreadyApproved {
 				api.member.RoleIDs = []snowflake.ID{30}
 			}

@@ -34,6 +34,10 @@ func applyGatekeep(e *events.GenericGuildMember, shared model.GatekeepSettings, 
 		slog.Warn("failed to resolve Gatekeep method", "guild_id", e.GuildID, "error", err)
 		return nil
 	}
+	// Onboarding rules use the event roles, but approval may have changed since then.
+	if shared.Method == model.GatekeepConditional && slices.Contains(currentRoles, shared.ApprovedRole) {
+		return nil
+	}
 	decision := method.decideJoin(e.Member)
 	for _, ruleError := range decision.Errors {
 		slog.Warn("failed to evaluate Gatekeep rule", "guild_id", e.GuildID, "user_id", e.Member.User.ID, "error", ruleError)
@@ -123,7 +127,7 @@ type conditionalGatekeep struct {
 }
 
 func (m conditionalGatekeep) decideJoin(member discord.Member) gatekeepJoinDecision {
-	if !m.settings.Enabled || slices.Contains(member.RoleIDs, m.settings.ApprovedRole) {
+	if !m.settings.Enabled {
 		return gatekeepJoinDecision{}
 	}
 	decision := gatekeepJoinDecision{pendingRole: m.settings.PendingRole}
