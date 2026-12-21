@@ -190,10 +190,20 @@ func TestConditionalGatekeepDashboardSettings(t *testing.T) {
 	invalid.Del("save_from")
 
 	invalid.Set("conditional_rules", form.Get("conditional_rules"))
-	invalid.Set("admission_notice_v2_json", `[{"type":10,"content":42}]`)
-	page = gatekeepSettingsRequest(client, invalid)
-	require.Contains(t, page.Body.String(), "invalid admission notice")
-	require.Contains(t, page.Body.String(), `role="alert"`)
+	for _, layout := range []string{
+		`[{"type":10,"content":42}]`,
+		`[{"type":17,"components":[{"type":99}]}]`,
+		`[{"type":17,"components":[{"type":1,"components":[{"type":99}]}]}]`,
+		`[{"type":9,"components":[{"type":10,"content":"Welcome"}],"accessory":{"type":99}}]`,
+	} {
+		invalid.Set("admission_notice_v2_json", layout)
+		page = gatekeepSettingsRequest(client, invalid)
+		require.True(t, strings.Contains(page.Body.String(), "invalid admission notice"), "accepted %s", layout)
+		require.Contains(t, page.Body.String(), `role="alert"`)
+		_, _, unchanged, err := model.GetGatekeepPolicies(10)
+		require.NoError(t, err)
+		require.Equal(t, saved, unchanged)
+	}
 
 	layoutFull := "[" + strings.Repeat(`{"type":10,"content":"Welcome"},`, 39) + `{"type":10,"content":"Welcome"}]`
 	invalid.Set("admission_notice_v2_json", layoutFull)

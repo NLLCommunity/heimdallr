@@ -297,7 +297,37 @@ func parseComponentsFromAny(parsed []any, annotation string) (components []disco
 		case discord.LabelComponent, discord.UnknownComponent:
 			return nil, fmt.Errorf("component type %d is not valid at the top level", lc.Type())
 		}
+		if err := validateNestedComponents(lc); err != nil {
+			return nil, err
+		}
 		components = append(components, lc)
 	}
 	return components, nil
+}
+
+// Disgo preserves unknown types even in typed child and accessory slots.
+func validateNestedComponents(component discord.Component) error {
+	switch c := component.(type) {
+	case discord.UnknownComponent:
+		return fmt.Errorf("unknown nested component type %d", c.Type())
+	case discord.ContainerComponent:
+		return validateChildren(c.Components)
+	case discord.ActionRowComponent:
+		return validateChildren(c.Components)
+	case discord.SectionComponent:
+		if err := validateChildren(c.Components); err != nil {
+			return err
+		}
+		return validateNestedComponents(c.Accessory)
+	}
+	return nil
+}
+
+func validateChildren[T discord.Component](children []T) error {
+	for _, child := range children {
+		if err := validateNestedComponents(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
