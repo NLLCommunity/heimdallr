@@ -322,6 +322,31 @@ func TestVotekickOpenerMustStillBeEligibleAfterModeratorNotice(t *testing.T) {
 	require.Contains(t, *opened.Content, "not eligible")
 	require.Nil(t, opened.Components)
 	require.Len(t, g.notices, 1)
+	requireCancelledNotice(t, g)
+	require.Nil(t, g.command("list", "22", "").Components)
+	require.Empty(t, g.kicks)
+}
+
+func requireCancelledNotice(t *testing.T, g *discordGuildFixture) {
+	t.Helper()
+	edits := g.noticeEdits["2001"]
+	require.Len(t, edits, 1)
+	require.Equal(t, "Vote kick for <@32> requested by <@21> was cancelled before voting began.", *edits[0].Content)
+	require.NotNil(t, edits[0].AllowedMentions)
+	require.Empty(t, edits[0].AllowedMentions.Parse)
+	require.Empty(t, edits[0].AllowedMentions.Users)
+}
+
+func TestVotekickReservationExpiresDuringNoticeDelivery(t *testing.T) {
+	g := newDiscordGuildFixture(t)
+	g.noticeEditFails = true
+	g.beforeRequest = func(path string, _ *http.Request) {
+		if path == "/channels/200/messages" {
+			g.now = g.now.Add(10 * time.Minute)
+		}
+	}
+	require.Contains(t, *g.command("open", "21", "32").Content, "unavailable")
+	requireCancelledNotice(t, g)
 	require.Nil(t, g.command("list", "22", "").Components)
 	require.Empty(t, g.kicks)
 }

@@ -108,11 +108,13 @@ func (s *service) open(api rest.Rest, guildID, userID, targetID snowflake.ID) (b
 	opener, _ = currentMember(api, guildID, b.openerID)
 	if !b.allows(opener) {
 		s.ballots.close(b.id)
+		notice.cancel(api, b)
 		return ballot{}, openerIneligible
 	}
 	settings, problem = votingSettings(guildID)
 	if problem != "" || !s.ballots.activate(settings, b.id, notice, s.now()) {
 		s.ballots.close(b.id)
+		notice.cancel(api, b)
 		return ballot{}, unavailable
 	}
 	notice.update(api, b, []snowflake.ID{b.openerID})

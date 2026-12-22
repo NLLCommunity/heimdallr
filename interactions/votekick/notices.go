@@ -71,10 +71,19 @@ func (n *moderatorNotice) update(api rest.Rest, b ballot, voters []snowflake.ID)
 		return
 	}
 	n.latestVotes = len(voters)
+	n.edit(api, b, moderatorVoteUpdate(b, voters))
+}
 
+// Only unactivated ballots can be cancelled, so no tally edits can race this edit.
+func (n *moderatorNotice) cancel(api rest.Rest, b ballot) {
+	content := fmt.Sprintf("Vote kick for <@%s> requested by <@%s> was cancelled before voting began.", b.targetID, b.openerID)
+	n.edit(api, b, discord.NewMessageUpdate().WithContent(content).WithAllowedMentions(noMentions()))
+}
+
+func (n *moderatorNotice) edit(api rest.Rest, b ballot, update discord.MessageUpdate) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := api.UpdateMessage(n.channelID, n.messageID, moderatorVoteUpdate(b, voters), rest.WithCtx(ctx))
+	_, err := api.UpdateMessage(n.channelID, n.messageID, update, rest.WithCtx(ctx))
 	if err != nil {
 		slog.Warn("failed to update votekick moderator notice", "guild_id", b.guildID, "message_id", n.messageID, "error", err)
 	}
