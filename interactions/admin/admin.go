@@ -77,18 +77,18 @@ var Admin = rave.Slash("admin", "admin commands").
 				rave.OptionBool("enabled", "Whether to enable the gatekeep system"),
 				rave.OptionRole("pending-role", "The role to give to users pending approval"),
 				rave.OptionRole("approved-role", "The role to give to approved users"),
-				rave.OptionBool("use-pending-role", "Whether to give the pending role to users when they join"),
+				rave.OptionBool("use-pending-role", "Give members the pending role on join (Manual only)"),
 				rave.OptionString("reset", "Reset a setting to its default value").
 					AddChoice("Enabled", "enabled").
 					AddChoice("Pending role", "pending-role").
 					AddChoice("Approved role", "approved-role").
-					AddChoice("Use pending role", "use-pending-role").
+					AddChoice("Use pending role (Manual only)", "use-pending-role").
 					AddChoice("All", "all"),
 			).Handle(AdminGatekeepHandler),
 
-		rave.SubCommand("gatekeep-message", "View or set the gatekeep message").
+		rave.SubCommand("gatekeep-message", "Edit the approval message (Manual only). Set up Conditional Gatekeep in the web dashboard.").
 			AddOptions(
-				rave.OptionString("reset", "Reset the gatekeep message to its default value").
+				rave.OptionString("reset", "Reset the Manual Gatekeep approval message to its default value").
 					AddChoice("Reset", "reset"),
 			).Handle(AdminGatekeepMessageHandler),
 

@@ -29,7 +29,7 @@ func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 		logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
 			"approved_message_v2": false,
 		})
-		return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message has been reset."))
+		return e.CreateMessage(interactions.EphemeralMessageContent("Manual Gatekeep approval message has been reset."))
 	}
 
 	settings, err := model.GetManualGatekeepSettings(guild.ID)
@@ -39,13 +39,13 @@ func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 	if settings.ApprovedMessageV2 {
 		return e.CreateMessage(
 			interactions.EphemeralMessageContent(
-				"The gatekeep approved message is currently using **Components V2** mode, which can only be edited from the web dashboard.\n\nUse the `reset` option to switch back to plain text mode.",
+				"The Manual Gatekeep approval message is currently using **Components V2** mode, which can only be edited from the web dashboard.\n\nUse the `reset` option to switch back to plain text mode.",
 			),
 		)
 	}
 
 	embed := discord.NewEmbed().
-		WithTitle("Gatekeep approved message").
+		WithTitle("Manual Gatekeep approval message").
 		WithDescription(settings.ApprovedMessage)
 
 	templateInfoEmbed := discord.NewEmbed().
@@ -75,7 +75,7 @@ func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 	if settings.ApprovedMessageV2 {
 		return e.CreateMessage(
 			interactions.EphemeralMessageContent(
-				"This message uses Components V2 and can only be edited from the web dashboard.",
+				"The Manual Gatekeep approval message uses Components V2 and can only be edited from the web dashboard.",
 			),
 		)
 	}
@@ -83,7 +83,7 @@ func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 	return e.Modal(
 		messageModal(
 			adminGatekeepMessageModalRoute.StaticCustomID(),
-			"Gatekeep approved message",
+			"Manual Gatekeep approval message",
 			settings.ApprovedMessage,
 		),
 	)
@@ -112,7 +112,7 @@ func AdminGatekeepMessageModalHandler(e *handler.ModalEvent) error {
 		"approved_message_v2": false,
 	})
 
-	return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message updated."))
+	return e.CreateMessage(interactions.EphemeralMessageContent("Manual Gatekeep approval message updated."))
 }
 
 func saveGatekeepApprovalMessage(guildID snowflake.ID, message string) error {

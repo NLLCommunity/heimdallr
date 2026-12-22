@@ -42,7 +42,7 @@ func AdminGatekeepHandler(e *handler.CommandEvent) error {
 			message += "Gatekeep approved role has been reset.\n"
 		case "use-pending-role":
 			manualChanges["add_pending_role_on_join"] = false
-			message += "Give pending role on join has been reset.\n"
+			message += "Give pending role on join (Manual only) has been reset.\n"
 		case "all":
 			sharedChanges["enabled"] = false
 			sharedChanges["pending_role"] = snowflake.ID(0)
@@ -73,7 +73,7 @@ func AdminGatekeepHandler(e *handler.CommandEvent) error {
 	usePendingRole, hasUsePendingRole := data.OptBool("use-pending-role")
 	if hasUsePendingRole {
 		manualChanges["add_pending_role_on_join"] = usePendingRole
-		message += fmt.Sprintf("Give pending role on join set to %s\n", utils.Iif(usePendingRole, "yes", "no"))
+		message += fmt.Sprintf("Give pending role on join (Manual only) set to %s\n", utils.Iif(usePendingRole, "yes", "no"))
 	}
 
 	if !hasReset && len(sharedChanges) == 0 && len(manualChanges) == 0 {
@@ -175,18 +175,18 @@ func gatekeepInfo(settings model.GatekeepSettings, manual model.ManualGatekeepSe
 
 	gatekeepAddPendingRoleOnJoinInfo := "> This determines whether to give the pending role to users when they join."
 	gatekeepAddPendingRoleOnJoin := fmt.Sprintf(
-		"**Give pending role on join:** %s\n%s",
+		"**Give pending role on join (Manual only):** %s\n%s",
 		utils.Iif(manual.AddPendingRoleOnJoin, "yes", "no"), gatekeepAddPendingRoleOnJoinInfo,
 	)
 
-	gatekeepApprovedMessageInfo := "Approved message can be viewed by using the `/admin gatekeep-message` command."
+	gatekeepApprovedMessageInfo := "**Approval message (Manual only)**\nView or edit it with `/admin gatekeep-message`."
 
 	method := "Manual"
 	if settings.Method == model.GatekeepConditional {
 		method = "Conditional"
 	}
 	return fmt.Sprintf(
-		"## Gatekeep settings\n**Admission method:** %s\n\n%s\n\n%s\n\n%s\n\n%s\n\n*%s*",
+		"## Gatekeep settings\n**Admission method:** %s\nConditional Gatekeep must be configured in the web dashboard.\n\n%s\n\n%s\n\n%s\n\n%s\n\n%s",
 		method, gatekeepEnabled, gatekeepPendingRole, gatekeepApprovedRole, gatekeepAddPendingRoleOnJoin,
 		gatekeepApprovedMessageInfo,
 	)
