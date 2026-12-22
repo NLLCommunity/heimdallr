@@ -2,12 +2,15 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
 	"github.com/disgoorg/snowflake/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/NLLCommunity/heimdallr/config"
 )
 
 type VotekickSettings struct {
@@ -30,6 +33,8 @@ func getVotekickSettings(db *gorm.DB, guildID snowflake.ID) (VotekickSettings, e
 	if result.Error == nil && result.RowsAffected == 0 {
 		settings = VotekickSettings{GuildID: guildID, NewcomerMinutes: 1440, RequiredVotes: 2, VotingMinutes: 10}
 	}
+	// A lower operator limit applies to new joins without changing active snapshots.
+	settings.MessageThreshold = min(settings.MessageThreshold, config.VotekickMaxMessageThreshold())
 	return settings, result.Error
 }
 
@@ -43,11 +48,12 @@ func (s VotekickSettings) VotingPeriod() time.Duration {
 
 func (s VotekickSettings) Validate() error {
 	const maxMinutes = int64(math.MaxInt64) / int64(time.Minute)
+	limit := config.VotekickMaxMessageThreshold()
 	switch {
 	case s.NewcomerMinutes <= 0 || int64(s.NewcomerMinutes) > maxMinutes:
 		return errors.New("newcomer window must be a positive number of whole minutes")
-	case s.MessageThreshold < 0:
-		return errors.New("message threshold must be zero or more")
+	case s.MessageThreshold < 0 || s.MessageThreshold > limit:
+		return fmt.Errorf("message threshold must be between 0 and %d", limit)
 	case s.RequiredVotes < 2:
 		return errors.New("a ballot requires at least two supporting votes")
 	case s.VotingMinutes <= 0 || int64(s.VotingMinutes) > maxMinutes:

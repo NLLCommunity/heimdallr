@@ -19,6 +19,7 @@ import (
 )
 
 func TestVotekickSettingsSaveAndOwnerOnlyPeriod(t *testing.T) {
+	t.Setenv("HEIMDALLR_VOTEKICK_MAX_MESSAGE_THRESHOLD", "10")
 	client := setupBirthdayWebTest(t)
 	client.Caches = cache.New(cache.WithCaches(cache.FlagGuilds, cache.FlagRoles, cache.FlagMembers))
 	client.Caches.AddGuild(discord.Guild{ID: 10, OwnerID: 20})
@@ -38,6 +39,7 @@ func TestVotekickSettingsSaveAndOwnerOnlyPeriod(t *testing.T) {
 
 	var html strings.Builder
 	require.NoError(t, partials.SettingsVotekick(partials.VotekickData{Settings: defaults}).Render(context.Background(), &html))
+	require.Contains(t, html.String(), `name="message_threshold" type="number" min="0" max="10"`)
 	require.Contains(t, html.String(), "readonly")
 	require.NotContains(t, html.String(), `name="voting_minutes"`)
 	require.Contains(t, html.String(), `name="newcomer_amount" type="number" min="1" required value="24"`)
@@ -77,7 +79,7 @@ func TestVotekickSettingsSaveAndOwnerOnlyPeriod(t *testing.T) {
 		{"newcomer_amount", "0"}, {"newcomer_amount", "-2"}, {"newcomer_amount", "1.5"},
 		{"newcomer_amount", "3000000"}, {"newcomer_amount", "99999999999999999999"},
 		{"newcomer_unit", ""}, {"newcomer_unit", "weeks"},
-		{"message_threshold", "-1"}, {"required_votes", "1"},
+		{"message_threshold", "-1"}, {"message_threshold", "11"}, {"required_votes", "1"},
 		{"voting_minutes", "0"}, {"voting_minutes", "1.5"}, {"voting_minutes", "9999999999999999"},
 	} {
 		response := save(20, map[string]string{invalid[0]: invalid[1]})

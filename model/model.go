@@ -43,6 +43,7 @@ func InitDB(path string) (*gorm.DB, error) {
 		&GatekeepKick{},
 		&VotekickSettings{},
 		&VotekickActivity{},
+		&VotekickActivityMessage{},
 		&Birthday{},
 		&ModmailSettings{},
 		&TempBan{},
@@ -53,6 +54,9 @@ func InitDB(path string) (*gorm.DB, error) {
 		&PostMessage{},
 		&AuditLogEntry{},
 	)
+	if err == nil {
+		err = migrateVotekickMessages(db)
+	}
 	if err == nil {
 		err = backfillGatekeepSettings(db)
 	}

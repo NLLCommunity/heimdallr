@@ -1,7 +1,6 @@
 package model
 
 import (
-	"slices"
 	"time"
 
 	"github.com/disgoorg/snowflake/v2"
@@ -14,8 +13,45 @@ type VotekickActivity struct {
 	UserID       snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
 	JoinedAt     time.Time
 	Threshold    int
-	MessageIDs   []snowflake.ID `gorm:"serializer:json"`
+	MessageCount int `gorm:"not null;default:0"`
 	ClockStartAt *time.Time
+}
+
+// VotekickActivityMessage belongs to the single current membership for a guild/user.
+// The composite key deduplicates messages and indexes per-membership cleanup.
+type VotekickActivityMessage struct {
+	GuildID   snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
+	UserID    snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
+	MessageID snowflake.ID `gorm:"primaryKey;autoIncrement:false"`
+}
+
+func migrateVotekickMessages(db *gorm.DB) error {
+	var legacy bool
+	err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('votekick_activities') WHERE name = 'message_ids')`).Scan(&legacy).Error
+	if err != nil || !legacy {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Legacy snowflakes are JSON strings. Convert directly to integers to
+		// preserve all digits, even for IDs above the exact range of float64.
+		if err := tx.Exec(`INSERT INTO votekick_activity_messages (guild_id, user_id, message_id)
+			SELECT DISTINCT a.guild_id, a.user_id, CAST(m.value AS INTEGER)
+			FROM votekick_activities AS a, json_each(a.message_ids) AS m
+			WHERE a.clock_start_at IS NULL AND m.value IS NOT NULL`).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE votekick_activities AS a SET message_count = (
+			SELECT COUNT(*) FROM votekick_activity_messages AS m
+			WHERE m.guild_id = a.guild_id AND m.user_id = a.user_id
+		) WHERE a.clock_start_at IS NULL`).Error; err != nil {
+			return err
+		}
+		return tx.Exec("ALTER TABLE votekick_activities DROP COLUMN message_ids").Error
+	})
+}
+
+func clearVotekickMessages(tx *gorm.DB, guildID, userID snowflake.ID) error {
+	return tx.Delete(&VotekickActivityMessage{}, "guild_id = ? AND user_id = ?", guildID, userID).Error
 }
 
 // StartVotekickActivity snapshots the settings at join. Replayed join events
@@ -26,18 +62,25 @@ func StartVotekickActivity(guildID, userID snowflake.ID, joinedAt time.Time) err
 		return err
 	}
 	joinedAt = joinedAt.UTC().Truncate(time.Millisecond)
-	if !settings.Enabled || settings.MessageThreshold <= 0 {
-		return DB.Delete(&VotekickActivity{}, "guild_id = ? AND user_id = ? AND joined_at < ?", guildID, userID, joinedAt).Error
-	}
-	activity := VotekickActivity{
-		GuildID: guildID, UserID: userID, JoinedAt: joinedAt, Threshold: settings.MessageThreshold,
-	}
-	return DB.Clauses(clause.OnConflict{
-		UpdateAll: true,
-		Where: clause.Where{Exprs: []clause.Expression{
-			clause.Expr{SQL: "votekick_activities.joined_at < excluded.joined_at"},
-		}},
-	}).Create(&activity).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var result *gorm.DB
+		if !settings.Enabled || settings.MessageThreshold <= 0 {
+			result = tx.Delete(&VotekickActivity{}, "guild_id = ? AND user_id = ? AND joined_at < ?", guildID, userID, joinedAt)
+		} else {
+			activity := VotekickActivity{GuildID: guildID, UserID: userID, JoinedAt: joinedAt, Threshold: settings.MessageThreshold}
+			result = tx.Clauses(clause.OnConflict{
+				UpdateAll: true,
+				Where: clause.Where{Exprs: []clause.Expression{
+					clause.Expr{SQL: "votekick_activities.joined_at < excluded.joined_at"},
+				}},
+			}).Create(&activity)
+		}
+		// A replayed or older join must keep the current membership's IDs.
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		return clearVotekickMessages(tx, guildID, userID)
+	})
 }
 
 // Discord can truncate join times to milliseconds. Match the full millisecond
@@ -51,11 +94,17 @@ func votekickMembership(db *gorm.DB, guildID, userID snowflake.ID, joinedAt time
 // EndVotekickActivity uses the join time when the member was cached. A
 // gateway leave without a cached member still identifies the departed user.
 func EndVotekickActivity(guildID, userID snowflake.ID, joinedAt *time.Time) error {
-	query := DB.Where("guild_id = ? AND user_id = ?", guildID, userID)
-	if joinedAt != nil && !joinedAt.IsZero() {
-		query = votekickMembership(DB, guildID, userID, *joinedAt)
-	}
-	return query.Delete(&VotekickActivity{}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		query := tx.Where("guild_id = ? AND user_id = ?", guildID, userID)
+		if joinedAt != nil && !joinedAt.IsZero() {
+			query = votekickMembership(tx, guildID, userID, *joinedAt)
+		}
+		result := query.Delete(&VotekickActivity{})
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		return clearVotekickMessages(tx, guildID, userID)
+	})
 }
 
 func RecordVotekickMessage(guildID, userID snowflake.ID, joinedAt time.Time, messageID snowflake.ID, sentAt time.Time) error {
@@ -78,17 +127,21 @@ func RecordVotekickMessage(guildID, userID snowflake.ID, joinedAt time.Time, mes
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		if slices.Contains(activity.MessageIDs, messageID) {
-			return nil
+		message := VotekickActivityMessage{GuildID: guildID, UserID: userID, MessageID: messageID}
+		result = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&message)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
 		}
 
-		activity.MessageIDs = append(activity.MessageIDs, messageID)
-		if len(activity.MessageIDs) >= activity.Threshold {
+		activity.MessageCount++
+		if activity.MessageCount >= activity.Threshold {
 			start := sentAt.UTC()
 			activity.ClockStartAt = &start
-			activity.MessageIDs = nil
+			if err := clearVotekickMessages(tx, guildID, userID); err != nil {
+				return err
+			}
 		}
-		return tx.Model(&activity).Select("MessageIDs", "ClockStartAt").Updates(&activity).Error
+		return tx.Model(&activity).Select("MessageCount", "ClockStartAt").Updates(&activity).Error
 	})
 }
 

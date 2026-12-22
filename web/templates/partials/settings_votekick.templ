@@ -3,6 +3,7 @@ package partials
 import (
 	"strconv"
 
+	"github.com/NLLCommunity/heimdallr/config"
 	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/web/templates/components"
 )
@@ -33,6 +34,7 @@ templ SettingsVotekick(data VotekickData) {
 			}
 			@components.ToggleField("enabled", "Enable vote kick", "Established members can use /votekick to vote to remove a newcomer. Opening notices go to the moderator channel.", data.Settings.Enabled)
 			{{
+				maxThreshold := strconv.Itoa(config.VotekickMaxMessageThreshold())
 				amount := data.Settings.NewcomerMinutes
 				useHours := amount % 60 == 0
 				if useHours {
@@ -56,8 +58,8 @@ templ SettingsVotekick(data VotekickData) {
 				</div>
 			</fieldset>
 			<label for="votekick-message-threshold">Messages before the newcomer window starts</label>
-			<input id="votekick-message-threshold" name="message_threshold" type="number" min="0" required value={ strconv.Itoa(data.Settings.MessageThreshold) }/>
-			<small>Use 0 to start the window when a member joins. Threshold changes apply to later joins.</small>
+			<input id="votekick-message-threshold" name="message_threshold" type="number" min="0" max={ maxThreshold } required value={ strconv.Itoa(data.Settings.MessageThreshold) }/>
+			<small>Enter up to { maxThreshold } messages. Use 0 to start the window when a member joins. Threshold changes apply to later joins.</small>
 			<label for="votekick-required-votes">Supporting votes required</label>
 			<input id="votekick-required-votes" name="required_votes" type="number" min="2" required value={ strconv.Itoa(data.Settings.RequiredVotes) }/>
 			<label for="votekick-voting-minutes">Voting period (minutes)</label>
