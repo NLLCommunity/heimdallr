@@ -58,6 +58,13 @@ func InitDB(path string) (*gorm.DB, error) {
 		err = migrateVotekickMessages(db)
 	}
 	if err == nil {
+		// Older installs have no tracking activation time. Preserve existing
+		// activity and prevent older untracked joins from starting a new clock.
+		err = db.Model(&VotekickSettings{}).
+			Where("enabled = 1 AND message_threshold > 0 AND tracking_since_ms = 0").
+			UpdateColumn("tracking_since_ms", db.NowFunc().UnixMilli()).Error
+	}
+	if err == nil {
 		err = backfillGatekeepSettings(db)
 	}
 	if err == nil {

@@ -21,6 +21,7 @@ type VotekickSettings struct {
 	RequiredVotes     int
 	VotingMinutes     int
 	DisableGeneration uint64
+	TrackingSinceMS   int64 `gorm:"not null;default:0"`
 }
 
 func GetVotekickSettings(guildID snowflake.ID) (VotekickSettings, error) {
@@ -76,6 +77,14 @@ func SaveVotekickSettings(settings VotekickSettings, updateVotingPeriod bool) er
 		}
 		if err := settings.Validate(); err != nil {
 			return err
+		}
+		// Only a transition into message tracking starts a new period.
+		// Never accept a timestamp supplied by a settings caller.
+		settings.TrackingSinceMS = previous.TrackingSinceMS
+		if !settings.Enabled || settings.MessageThreshold == 0 {
+			settings.TrackingSinceMS = 0
+		} else if settings.TrackingSinceMS == 0 {
+			settings.TrackingSinceMS = tx.NowFunc().UnixMilli()
 		}
 		settings.DisableGeneration = previous.DisableGeneration
 		if previous.Enabled && !settings.Enabled {

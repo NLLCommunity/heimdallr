@@ -22,6 +22,7 @@ func TestVotekickActivityStartsAtDistinctThresholdMessage(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close(); model.DB = original })
 
 	joined := time.Date(2026, 11, 1, 12, 0, 0, 123456000, time.UTC)
+	db.NowFunc = func() time.Time { return joined.Add(-time.Hour) }
 	user := discord.User{ID: 100}
 	member := discord.Member{User: user, JoinedAt: &joined}
 	settings := model.VotekickSettings{GuildID: 10, Enabled: true, NewcomerMinutes: 1440, MessageThreshold: 2, RequiredVotes: 2, VotingMinutes: 10}

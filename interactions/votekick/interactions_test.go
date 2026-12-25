@@ -64,11 +64,12 @@ func newDiscordGuildFixture(t *testing.T) *discordGuildFixture {
 	require.NoError(t, err)
 	settings.ModeratorChannel = 200
 	require.NoError(t, model.UpdateGuildSettingsColumns(settings, "ModeratorChannel"))
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	db.NowFunc = func() time.Time { return now.AddDate(0, 0, -8) }
 	require.NoError(t, model.SaveVotekickSettings(model.VotekickSettings{
 		GuildID: 10, Enabled: true, NewcomerMinutes: 1440, MessageThreshold: 2, RequiredVotes: 2, VotingMinutes: 10,
 	}, true))
 
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	g := &discordGuildFixture{
 		t: t, now: now, router: handler.New(), responses: make(map[string]discord.MessageUpdate),
 		noticeEdits: make(map[string][]discord.MessageUpdate),

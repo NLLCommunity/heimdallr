@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/disgoorg/snowflake/v2"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -95,6 +96,7 @@ func requireVotekickIDs(t *testing.T, want int64) {
 func TestVotekickMessageCleanup(t *testing.T) {
 	openVotekickDB(t, filepath.Join(t.TempDir(), "cleanup.db"))
 	joined := time.Now().UTC().Truncate(time.Millisecond)
+	DB.NowFunc = func() time.Time { return joined.Add(-time.Hour) }
 	next := joined.Add(time.Hour)
 	settings := VotekickSettings{GuildID: 1, Enabled: true, MessageThreshold: 3, NewcomerMinutes: 10, RequiredVotes: 2, VotingMinutes: 10}
 	require.NoError(t, SaveVotekickSettings(settings, true))
@@ -127,4 +129,62 @@ func TestVotekickThresholdRollback(t *testing.T) {
 	require.NoError(t, DB.Take(&activity).Error)
 	require.Equal(t, 2, activity.MessageCount)
 	require.NotNil(t, activity.ClockStartAt)
+}
+
+func TestVotekickReplayBeforeTracking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "replay.db")
+	openVotekickDB(t, path)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	DB.NowFunc = func() time.Time { return now }
+	joined := now.Add(-30 * 24 * time.Hour)
+	settings := VotekickSettings{GuildID: 1, Enabled: true, NewcomerMinutes: 1440, RequiredVotes: 2, VotingMinutes: 10}
+	require.NoError(t, SaveVotekickSettings(settings, true))
+	require.NoError(t, StartVotekickActivity(1, 2, joined))
+	settings.MessageThreshold = 10
+	require.NoError(t, SaveVotekickSettings(settings, true))
+	check := func(at time.Time, want bool) {
+		t.Helper()
+		require.NoError(t, StartVotekickActivity(1, 2, at))
+		got, err := IsVotekickNewcomer(1, 2, at, at.Add(7*24*time.Hour), settings.NewcomerWindow())
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	check(joined, false)
+	openVotekickDB(t, path)
+	check(joined, false)
+	rejoined := now.Add(time.Hour)
+	check(rejoined, true)
+	require.NoError(t, RecordVotekickMessage(1, 2, rejoined, 10, rejoined))
+	settings.Enabled = false
+	require.NoError(t, SaveVotekickSettings(settings, true))
+	now = now.Add(48 * time.Hour)
+	DB.NowFunc = func() time.Time { return now }
+	settings.Enabled = true
+	require.NoError(t, SaveVotekickSettings(settings, true))
+	check(rejoined, true)
+	requireVotekickIDs(t, 1)
+	check(now.Add(-time.Hour), false)
+	requireVotekickIDs(t, 0)
+	check(now.Add(time.Hour), true)
+}
+
+func TestVotekickTrackingBoundaryOnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tracking.db")
+	joined := time.Now().UTC().Add(-7 * 24 * time.Hour).Truncate(time.Millisecond)
+	t.Run("legacy settings", func(t *testing.T) {
+		openVotekickDB(t, path)
+		require.NoError(t, DB.Create(&VotekickSettings{GuildID: 1, Enabled: true, MessageThreshold: 10, NewcomerMinutes: 1440, RequiredVotes: 2, VotingMinutes: 10}).Error)
+		require.NoError(t, DB.Create(&VotekickActivity{GuildID: 1, UserID: 2, JoinedAt: joined, Threshold: 10}).Error)
+		require.NoError(t, RecordVotekickMessage(1, 2, joined, 11, joined))
+		require.NoError(t, DB.Exec("ALTER TABLE votekick_settings DROP COLUMN tracking_since_ms").Error)
+	})
+	openVotekickDB(t, path)
+	require.NoError(t, StartVotekickActivity(1, 2, joined))
+	require.NoError(t, StartVotekickActivity(1, 3, joined))
+	requireVotekickIDs(t, 1)
+	for user, want := range map[snowflake.ID]bool{2: true, 3: false} {
+		got, err := IsVotekickNewcomer(1, user, joined, time.Now(), 24*time.Hour)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
 }

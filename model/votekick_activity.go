@@ -64,7 +64,9 @@ func StartVotekickActivity(guildID, userID snowflake.ID, joinedAt time.Time) err
 	joinedAt = joinedAt.UTC().Truncate(time.Millisecond)
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var result *gorm.DB
-		if !settings.Enabled || settings.MessageThreshold <= 0 {
+		// Discord may send another add for an established member. An absent
+		// activity row for a pre-tracking join must keep its join-based clock.
+		if !settings.Enabled || settings.MessageThreshold <= 0 || joinedAt.UnixMilli() < settings.TrackingSinceMS {
 			result = tx.Delete(&VotekickActivity{}, "guild_id = ? AND user_id = ? AND joined_at < ?", guildID, userID, joinedAt)
 		} else {
 			activity := VotekickActivity{GuildID: guildID, UserID: userID, JoinedAt: joinedAt, Threshold: settings.MessageThreshold}
