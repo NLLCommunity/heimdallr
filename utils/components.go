@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/cbroglie/mustache"
@@ -122,8 +123,8 @@ func renderTemplatesInTree(v any, data MessageTemplateData, depth int) error {
 var errNotTopLevelArray = errors.New("components JSON must be a top-level array")
 
 // BuildV2Message renders mustache templates in the component JSON, resolves
-// emoji names, and parses the result into layout components ready for sending.
-func BuildV2Message(componentsJson string, data MessageTemplateData, emojiMap map[string]discord.Emoji) ([]discord.LayoutComponent, error) {
+// emoji names, and validates the result with any generated text display.
+func BuildV2Message(componentsJson string, data MessageTemplateData, emojiMap map[string]discord.Emoji, annotation string) ([]discord.LayoutComponent, error) {
 	var parsed any
 	if err := json.Unmarshal([]byte(componentsJson), &parsed); err != nil {
 		return nil, err
@@ -138,27 +139,23 @@ func BuildV2Message(componentsJson string, data MessageTemplateData, emojiMap ma
 	if !ok {
 		return nil, errNotTopLevelArray
 	}
-	return parseComponentsFromAny(arr)
+	return parseComponentsFromAny(arr, annotation)
 }
 
-// ValidateV2Components runs the parsed component array through the same
-// disgo-unmarshal pipeline that BuildV2Message{,NoTemplate} use at send time,
-// without emoji resolution. Save-time callers use this so payloads that would
-// only fail when serialized to Discord (e.g. a text_display whose content is
-// a number, or any field that disgo's typed unmarshaler rejects) surface at
-// save instead of at publish.
-//
-// Empty arrays are accepted: drafts use them, and the runtime senders refuse
-// to send an empty message on their own.
-//
-// Note: parseComponentsFromAny may mutate `arr` (flattenSections rewrites
-// `obj["components"]` for accessory-less sections). Callers that reuse `arr`
-// after validation should pass a copy.
+// ValidateV2Components checks a saved layout using the same parser and size
+// limits as the send path. An empty layout is allowed for drafts.
 func ValidateV2Components(arr []any) error {
 	if len(arr) == 0 {
 		return nil
 	}
-	_, err := parseComponentsFromAny(arr)
+	_, err := parseComponentsFromAny(arr, "")
+	return err
+}
+
+// ValidateV2ComponentsJSON checks a saved notice, reserving room for generated
+// text. Optional notices should skip validation when their layout is empty.
+func ValidateV2ComponentsJSON(input, annotation string) error {
+	_, err := parseComponentsJSON(input, annotation)
 	return err
 }
 
@@ -177,7 +174,7 @@ func BuildV2MessageNoTemplate(componentsJson string, emojiMap map[string]discord
 	if !ok {
 		return nil, errNotTopLevelArray
 	}
-	return parseComponentsFromAny(arr)
+	return parseComponentsFromAny(arr, "")
 }
 
 // flattenSections pre-processes the JSON component tree. Sections without an
@@ -205,6 +202,7 @@ func flattenSections(items []any, depth int) ([]any, error) {
 				if err != nil {
 					return nil, err
 				}
+				obj = maps.Clone(obj)
 				obj["components"] = flattened
 			}
 		}
@@ -232,18 +230,22 @@ func flattenSections(items []any, depth int) ([]any, error) {
 // Sections without an accessory are flattened into text displays to satisfy
 // both Discord's API requirements and disgo's unmarshaler.
 func ParseComponents(jsonStr string) ([]discord.LayoutComponent, error) {
+	return parseComponentsJSON(jsonStr, "")
+}
+
+func parseComponentsJSON(jsonStr, annotation string) ([]discord.LayoutComponent, error) {
 	var parsed []any
 	if err := json.Unmarshal([]byte(jsonStr), &parsed); err != nil {
 		return nil, err
 	}
-	return parseComponentsFromAny(parsed)
+	return parseComponentsFromAny(parsed, annotation)
 }
 
 // parseComponentsFromAny is the shared core for ParseComponents and the
 // BuildV2Message variants: it operates on an already-decoded JSON array,
 // avoiding a redundant unmarshal cycle when the caller has parsed the JSON
 // for prior in-place mutation (template rendering, emoji resolution).
-func parseComponentsFromAny(parsed []any) (components []discord.LayoutComponent, err error) {
+func parseComponentsFromAny(parsed []any, annotation string) (components []discord.LayoutComponent, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("failed to parse components: %v", r)
@@ -256,6 +258,23 @@ func parseComponentsFromAny(parsed []any) (components []discord.LayoutComponent,
 
 	flattened, err := flattenSections(parsed, 0)
 	if err != nil {
+		return nil, err
+	}
+	if len(flattened) == 0 {
+		return nil, errEmptyComponents
+	}
+	if annotation != "" {
+		flattened = append(flattened, map[string]any{
+			"type": float64(discord.ComponentTypeTextDisplay), "content": annotation,
+		})
+	}
+	var size V2MessageSize
+	for _, component := range flattened {
+		if err := size.Count(component); err != nil {
+			return nil, err
+		}
+	}
+	if err := size.Validate(); err != nil {
 		return nil, err
 	}
 	patched, err := json.Marshal(flattened)
@@ -272,9 +291,43 @@ func parseComponentsFromAny(parsed []any) (components []discord.LayoutComponent,
 	for _, r := range raw {
 		lc, ok := r.Component.(discord.LayoutComponent)
 		if !ok {
-			continue
+			return nil, fmt.Errorf("component type %d is not valid at the top level", r.Type())
+		}
+		switch lc.(type) {
+		case discord.LabelComponent, discord.UnknownComponent:
+			return nil, fmt.Errorf("component type %d is not valid at the top level", lc.Type())
+		}
+		if err := validateNestedComponents(lc); err != nil {
+			return nil, err
 		}
 		components = append(components, lc)
 	}
 	return components, nil
+}
+
+// Disgo preserves unknown types even in typed child and accessory slots.
+func validateNestedComponents(component discord.Component) error {
+	switch c := component.(type) {
+	case discord.UnknownComponent:
+		return fmt.Errorf("unknown nested component type %d", c.Type())
+	case discord.ContainerComponent:
+		return validateChildren(c.Components)
+	case discord.ActionRowComponent:
+		return validateChildren(c.Components)
+	case discord.SectionComponent:
+		if err := validateChildren(c.Components); err != nil {
+			return err
+		}
+		return validateNestedComponents(c.Accessory)
+	}
+	return nil
+}
+
+func validateChildren[T discord.Component](children []T) error {
+	for _, child := range children {
+		if err := validateNestedComponents(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }

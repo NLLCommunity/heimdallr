@@ -195,7 +195,7 @@ func removeKickedMembersAndNotify(e *handler.ComponentEvent, guildID snowflake.I
 }
 
 func kickMembers(client *bot.Client, guildID snowflake.ID, pruneID uuid.UUID) (messages string) {
-	guildSettings, err := model.GetGuildSettings(guildID)
+	settings, err := model.GetGatekeepSettings(guildID)
 	if err != nil {
 		slog.Error("failed to get guild settings")
 		return "failed to kick members"
@@ -223,7 +223,7 @@ func kickMembers(client *bot.Client, guildID snowflake.ID, pruneID uuid.UUID) (m
 		}
 
 		discordMember, err := client.Rest.GetMember(guildID, member.UserID)
-		if err == nil && !slices.Contains(discordMember.RoleIDs, guildSettings.GatekeepPendingRole) {
+		if err == nil && !slices.Contains(discordMember.RoleIDs, settings.PendingRole) {
 			_ = model.SetMemberPruned(guildID, pruneID, member.UserID, false)
 			continue // member no longer has the pending role, skip to next.
 		}
@@ -284,7 +284,7 @@ func PruneHandler(e *handler.CommandEvent) error {
 	}
 	days := e.SlashCommandInteractionData().Int("days")
 
-	guildSettings, err := model.GetGuildSettings(*e.GuildID())
+	settings, err := model.GetGatekeepSettings(*e.GuildID())
 	if err != nil {
 		_ = e.CreateMessage(
 			ix.EphemeralMessageContent(
@@ -294,7 +294,7 @@ func PruneHandler(e *handler.CommandEvent) error {
 		return err
 	}
 
-	if guildSettings.GatekeepPendingRole == 0 {
+	if settings.PendingRole == 0 {
 		return e.CreateMessage(
 			ix.EphemeralMessageContent(
 				"Failed to prune members: no pending role set. This command will only prune pending members.",
@@ -303,7 +303,7 @@ func PruneHandler(e *handler.CommandEvent) error {
 	}
 
 	_ = e.DeferCreateMessage(true)
-	prunableMembers, err := getPrunableMembers(e, days, guildSettings)
+	prunableMembers, err := getPrunableMembers(e, days, settings)
 	if err != nil {
 		_, err = e.CreateFollowupMessage(
 			ix.EphemeralMessageContent(
@@ -377,7 +377,7 @@ func buildPruneConfirmMessages(pruneID uuid.UUID, members []discord.Member) ([]d
 }
 
 func getPrunableMembers(
-	e *handler.CommandEvent, days int, guildSettings *model.GuildSettings,
+	e *handler.CommandEvent, days int, settings model.GatekeepSettings,
 ) (members []discord.Member, err error) {
 	maxTimeDiff := time.Duration(days) * time.Hour * 24
 
@@ -387,11 +387,11 @@ func getPrunableMembers(
 		}
 		member := member.Value
 
-		if !utils.HasRole(member, guildSettings.GatekeepPendingRole) {
+		if !utils.HasRole(member, settings.PendingRole) {
 			continue
 		}
 
-		if utils.HasRole(member, guildSettings.GatekeepApprovedRole) {
+		if utils.HasRole(member, settings.ApprovedRole) {
 			continue
 		}
 

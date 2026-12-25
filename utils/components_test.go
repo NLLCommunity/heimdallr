@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/disgoorg/disgo/discord"
@@ -111,6 +113,28 @@ func TestBuildV2MessageNoTemplate_RejectsEmptyArray(t *testing.T) {
 	_, err := BuildV2MessageNoTemplate(`[]`, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errEmptyComponents)
+}
+
+func TestBuildV2MessageChecksSizeAfterRendering(t *testing.T) {
+	input := `[{"type":10,"content":"` + strings.Repeat("x", 3983) + `{{User.Username}}"}]`
+	data := NewMessageTemplateData(discord.Member{User: discord.User{Username: strings.Repeat("y", 20)}}, discord.Guild{})
+	_, err := BuildV2Message(input, data, nil, "")
+	require.ErrorContains(t, err, "exceeds 4000")
+}
+
+func TestV2MessageSizeCountsNestedComponents(t *testing.T) {
+	var component any
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"type":17,"components":[
+			{"type":9,"components":[{"type":10,"content":"é😀"}],
+			 "accessory":{"type":11,"media":{"url":"https://example.com/image.png"}}},
+			{"type":12,"items":[{},{}]},
+			{"type":14}
+		]
+	}`), &component))
+	var size V2MessageSize
+	require.NoError(t, size.Count(component))
+	assert.Equal(t, V2MessageSize{Components: 6, TextChars: 2, MediaItems: 2}, size)
 }
 
 func TestBuildV2MessageNoTemplate_RejectsMalformedJSON(t *testing.T) {

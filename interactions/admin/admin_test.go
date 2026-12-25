@@ -7,6 +7,8 @@ import (
 	"github.com/disgoorg/disgo/handler"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/NLLCommunity/heimdallr/model"
 )
 
 func TestRegisterInstallsAdminComponentAndModalRoutes(t *testing.T) {
@@ -131,4 +133,13 @@ func TestSectionEmbed_HeadingOnly(t *testing.T) {
 	got := sectionEmbed("Title", "## Title")
 	assert.Equal(t, "Title", got.Title)
 	assert.Empty(t, got.Description)
+}
+
+func TestGatekeepInfoDistinguishesManualSettings(t *testing.T) {
+	for _, method := range []model.GatekeepMethod{model.GatekeepManual, model.GatekeepConditional} {
+		info := gatekeepInfo(model.GatekeepSettings{Method: method}, model.ManualGatekeepSettings{})
+		require.Contains(t, info, "Give pending role on join (Manual only)")
+		require.Contains(t, info, "Approval message (Manual only)")
+		require.Contains(t, info, "Conditional Gatekeep must be configured in the web dashboard")
+	}
 }
