@@ -209,3 +209,15 @@ func DistinctAuditLogGuilds() ([]snowflake.ID, error) {
 	res := DB.Model(&AuditLogEntry{}).Distinct("guild_id").Pluck("guild_id", &ids)
 	return ids, res.Error
 }
+
+// LatestAuditTargetEvent returns the most recent retained entry of an event
+// type for a guild member, or nil when no such entry remains.
+func LatestAuditTargetEvent(guildID, userID snowflake.ID, eventType string) (*time.Time, error) {
+	var entry AuditLogEntry
+	result := DB.Select("created_at").Where("guild_id = ? AND target_id = ? AND event_type = ?", guildID, userID, eventType).
+		Order("julianday(created_at) DESC, id DESC").Limit(1).Find(&entry)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, result.Error
+	}
+	return &entry.CreatedAt, nil
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/disgoorg/snowflake/v2"
@@ -104,6 +105,17 @@ func ParsedDashboardBaseURL() (*url.URL, error) {
 	return u, nil
 }
 
+const defaultVotekickMaxMessageThreshold = 250
+
+// VotekickMaxMessageThreshold limits guild settings for future joins.
+func VotekickMaxMessageThreshold() int {
+	limit, err := strconv.Atoi(viper.GetString("votekick.max_message_threshold"))
+	if err != nil || limit <= 0 {
+		return defaultVotekickMaxMessageThreshold
+	}
+	return limit
+}
+
 func init() {
 	viper.SetConfigName("config")
 	viper.SetConfigType("toml")
@@ -123,6 +135,7 @@ func init() {
 	viper.SetDefault("bot.db", "heimdallr.db")
 
 	viper.SetDefault("loglevel", "info")
+	viper.SetDefault("votekick.max_message_threshold", defaultVotekickMaxMessageThreshold)
 
 	viper.SetDefault("dev_mode.enabled", false)
 	viper.SetDefault("dev_mode.guild_id", 0)

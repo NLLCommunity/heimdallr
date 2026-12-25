@@ -122,7 +122,7 @@ func createV2Message(
 	client *bot.Client,
 ) (m *discord.Message, err error) {
 
-	components, err := utils.BuildV2Message(messageJson, data, emojiMap)
+	components, err := utils.BuildV2Message(messageJson, data, emojiMap, "")
 	if err != nil {
 		slog.Error("Failed to build V2 message.", "err", err, "guild_id", guildID)
 		return

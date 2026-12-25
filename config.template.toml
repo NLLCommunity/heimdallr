@@ -4,6 +4,11 @@
 db = "heimdallr.db"              # Path to SQLite database
 token = "INSERT_YOUR_TOKEN_HERE" # Discord bot token
 
+[votekick]
+# Positive maximum for the guild message threshold. Existing memberships keep
+# their original threshold. Missing or invalid values fall back to 250.
+max_message_threshold = 250
+
 [dev_mode]
 enabled = true # Enable or disable developer mode
 guild_id = 0   # Guild ID to use for developer mode

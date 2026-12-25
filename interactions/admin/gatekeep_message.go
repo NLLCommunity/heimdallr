@@ -4,6 +4,7 @@ import (
 	"github.com/cbroglie/mustache"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
+	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/NLLCommunity/heimdallr/interactions"
 	"github.com/NLLCommunity/heimdallr/model"
@@ -21,26 +22,21 @@ func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 	data := e.SlashCommandInteractionData()
 	resetOption, hasReset := data.OptString("reset")
 
-	settings, err := model.GetGuildSettings(guild.ID)
-	if err != nil {
-		return err
-	}
-
 	if hasReset && resetOption == "reset" {
-		settings.GatekeepApprovedMessage = "Welcome to the server, {{User.Mention}}!"
-		settings.GatekeepApprovedMessageV2 = false
-		settings.GatekeepApprovedMessageV2Json = ""
-		err = model.SetGuildSettings(settings)
-		if err != nil {
+		if err := saveGatekeepApprovalMessage(guild.ID, "Welcome to the server, {{User.Mention}}!"); err != nil {
 			return err
 		}
 		logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
-			"approved_message_v2": settings.GatekeepApprovedMessageV2,
+			"approved_message_v2": false,
 		})
 		return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message has been reset."))
 	}
 
-	if settings.GatekeepApprovedMessageV2 {
+	settings, err := model.GetManualGatekeepSettings(guild.ID)
+	if err != nil {
+		return err
+	}
+	if settings.ApprovedMessageV2 {
 		return e.CreateMessage(
 			interactions.EphemeralMessageContent(
 				"The gatekeep approved message is currently using **Components V2** mode, which can only be edited from the web dashboard.\n\nUse the `reset` option to switch back to plain text mode.",
@@ -50,7 +46,7 @@ func AdminGatekeepMessageHandler(e *handler.CommandEvent) error {
 
 	embed := discord.NewEmbed().
 		WithTitle("Gatekeep approved message").
-		WithDescription(settings.GatekeepApprovedMessage)
+		WithDescription(settings.ApprovedMessage)
 
 	templateInfoEmbed := discord.NewEmbed().
 		WithTitle("Placeholder values").
@@ -71,12 +67,12 @@ func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 		return interactions.ErrEventNoGuildID
 	}
 
-	settings, err := model.GetGuildSettings(guild.ID)
+	settings, err := model.GetManualGatekeepSettings(guild.ID)
 	if err != nil {
 		return err
 	}
 
-	if settings.GatekeepApprovedMessageV2 {
+	if settings.ApprovedMessageV2 {
 		return e.CreateMessage(
 			interactions.EphemeralMessageContent(
 				"This message uses Components V2 and can only be edited from the web dashboard.",
@@ -88,7 +84,7 @@ func AdminGatekeepMessageButtonHandler(e *handler.ComponentEvent) error {
 		messageModal(
 			adminGatekeepMessageModalRoute.StaticCustomID(),
 			"Gatekeep approved message",
-			settings.GatekeepApprovedMessage,
+			settings.ApprovedMessage,
 		),
 	)
 }
@@ -102,29 +98,27 @@ func AdminGatekeepMessageModalHandler(e *handler.ModalEvent) error {
 	}
 	message := e.Data.Text("message")
 
-	settings, err := model.GetGuildSettings(guild.ID)
-	if err != nil {
-		return err
-	}
-
-	_, err = mustache.RenderRaw(message, true, utils.MessageTemplateData{})
+	_, err := mustache.RenderRaw(message, true, utils.MessageTemplateData{})
 	if err != nil {
 		return e.CreateMessage(
 			interactions.EphemeralMessageContent("The message contains data that is invalid; this may be caused by invalid placeholders."),
 		)
 	}
 
-	settings.GatekeepApprovedMessage = message
-	settings.GatekeepApprovedMessageV2 = false
-	settings.GatekeepApprovedMessageV2Json = ""
-
-	err = model.SetGuildSettings(settings)
-	if err != nil {
+	if err := saveGatekeepApprovalMessage(guild.ID, message); err != nil {
 		return err
 	}
 	logSettingsCommandUpdate(guild.ID, e.User(), "gatekeep", map[string]any{
-		"approved_message_v2": settings.GatekeepApprovedMessageV2,
+		"approved_message_v2": false,
 	})
 
 	return e.CreateMessage(interactions.EphemeralMessageContent("Gatekeep approved message updated."))
+}
+
+func saveGatekeepApprovalMessage(guildID snowflake.ID, message string) error {
+	return model.UpdateGatekeepSettings(guildID, nil, map[string]any{
+		"approved_message":         message,
+		"approved_message_v2":      false,
+		"approved_message_v2_json": "",
+	})
 }

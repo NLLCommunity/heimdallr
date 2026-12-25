@@ -33,6 +33,7 @@ import (
 	"github.com/NLLCommunity/heimdallr/interactions/quote"
 	"github.com/NLLCommunity/heimdallr/interactions/role_button"
 	"github.com/NLLCommunity/heimdallr/interactions/timeout"
+	"github.com/NLLCommunity/heimdallr/interactions/votekick"
 	"github.com/NLLCommunity/heimdallr/listeners"
 	"github.com/NLLCommunity/heimdallr/model"
 	"github.com/NLLCommunity/heimdallr/rave"
@@ -119,13 +120,17 @@ func main() {
 		),
 		bot.WithDefaultGateway(),
 		bot.WithEventListenerFunc(listeners.OnReady),
-		bot.WithEventListenerFunc(listeners.OnWarnedUserJoin),
-		bot.WithEventListenerFunc(listeners.OnGatekeepUserJoin),
+		bot.WithEventListenerFunc(listeners.OnVotekickMemberJoin),
+		bot.WithEventListenerFunc(listeners.OnModerationUserJoin),
+		bot.WithEventListenerFunc(listeners.OnGatekeepOnboardingUpdate),
+		bot.WithEventListenerFunc(listeners.OnGatekeepMemberLeave),
 		bot.WithEventListenerFunc(listeners.OnUserJoin),
 		bot.WithEventListenerFunc(listeners.OnUserLeave),
 		bot.WithEventListenerFunc(listeners.OnBirthdayMemberLeave),
+		bot.WithEventListenerFunc(listeners.OnVotekickMemberLeave),
 		bot.WithEventListenerFunc(listeners.OnMemberBan),
 		bot.WithEventListenerFunc(listeners.OnAuditLogKick),
+		bot.WithEventListenerFunc(listeners.OnVotekickMessageCreate),
 		bot.WithEventListenerFunc(listeners.OnAntispamMessageCreate),
 		bot.WithEventListenerFunc(listeners.OnAuditMemberUpdate),
 		bot.WithEventListenerFunc(listeners.OnAuditMessageUpdate),
@@ -163,6 +168,7 @@ func main() {
 		role_button.Interactions,
 		modmail.Interactions,
 		timeout.Interactions,
+		votekick.Interactions,
 	)
 
 	if err != nil {

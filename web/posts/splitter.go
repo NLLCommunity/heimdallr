@@ -5,22 +5,8 @@ package posts
 
 import (
 	"fmt"
-	"unicode/utf8"
-)
 
-// Discord per-message caps for V2 component messages. Update if Discord
-// publishes new limits.
-//
-// maxTextDisplayCharsTotal is enforced both per-message (in fits) and
-// per-component (in validateComponent, as a fits-on-its-own sanity check).
-// Discord additionally caps each individual text_display at 4000 chars; that
-// cap is currently subsumed by the per-component total because both equal
-// 4000, so a separate constant would be redundant. Reintroduce one here if
-// Discord ever raises the per-message total but keeps the per-leaf 4000.
-const (
-	maxComponentsPerMessage  = 40
-	maxTextDisplayCharsTotal = 4000
-	maxMediaItemsTotal       = 10
+	"github.com/NLLCommunity/heimdallr/utils"
 )
 
 // Discord component type codes (mirrors message-builder.js).
@@ -60,74 +46,6 @@ var topLevelComponentTypes = map[int]bool{
 	typeMediaGallery: true,
 	typeSeparator:    true,
 	typeContainer:    true,
-}
-
-// componentCount returns the total number of components in a tree, counting
-// the node itself plus all nested children, plus accessories on sections.
-// Recurses into "components" arrays and "accessory" sub-objects.
-func componentCount(v any) int {
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return 0
-	}
-	count := 1
-	if children, ok := obj["components"].([]any); ok {
-		for _, c := range children {
-			count += componentCount(c)
-		}
-	}
-	if acc, ok := obj["accessory"].(map[string]any); ok {
-		count += componentCount(acc)
-	}
-	return count
-}
-
-// textDisplayCharCount sums the rune length of every text_display "content"
-// in the subtree. Used to enforce Discord's per-message character cap.
-func textDisplayCharCount(v any) int {
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return 0
-	}
-	total := 0
-	if t, ok := obj["type"].(float64); ok && int(t) == typeTextDisplay {
-		if s, ok := obj["content"].(string); ok {
-			total += utf8.RuneCountInString(s)
-		}
-	}
-	if children, ok := obj["components"].([]any); ok {
-		for _, c := range children {
-			total += textDisplayCharCount(c)
-		}
-	}
-	if acc, ok := obj["accessory"].(map[string]any); ok {
-		total += textDisplayCharCount(acc)
-	}
-	return total
-}
-
-// mediaItemCount sums the number of items inside any media_gallery in the
-// subtree. Used to enforce Discord's per-message attachment cap.
-func mediaItemCount(v any) int {
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return 0
-	}
-	total := 0
-	if t, ok := obj["type"].(float64); ok && int(t) == typeMediaGallery {
-		if items, ok := obj["items"].([]any); ok {
-			total += len(items)
-		}
-	}
-	if children, ok := obj["components"].([]any); ok {
-		for _, c := range children {
-			total += mediaItemCount(c)
-		}
-	}
-	if acc, ok := obj["accessory"].(map[string]any); ok {
-		total += mediaItemCount(acc)
-	}
-	return total
 }
 
 // validateStructure checks the basic V2-component shape so malformed input
@@ -207,74 +125,38 @@ func requireKnownType(obj map[string]any, label string) error {
 	return nil
 }
 
-// validateComponent rejects components that, in isolation, can never fit a
-// Discord message — used both at save time (early feedback) and at split
-// time (defense in depth). Callers that need full per-message limits enforced
-// should check fits() instead.
-func validateComponent(v any) error {
-	if err := validateStructure(v); err != nil {
-		return err
-	}
-	obj := v.(map[string]any)
-	if textDisplayCharCount(obj) > maxTextDisplayCharsTotal {
-		return fmt.Errorf("component contains more than %d total text_display characters", maxTextDisplayCharsTotal)
-	}
-	if mediaItemCount(obj) > maxMediaItemsTotal {
-		return fmt.Errorf("component contains more than %d media items", maxMediaItemsTotal)
-	}
-	if componentCount(obj) > maxComponentsPerMessage {
-		return fmt.Errorf("component tree exceeds %d total components", maxComponentsPerMessage)
-	}
-	return nil
-}
-
-// fits reports whether the candidate chunk (current + appendant) is within
-// every per-message Discord limit. The "candidate" is conceptually the chunk
-// you would have if you appended `c` to `current`.
-func fits(current []any, c any) bool {
-	totalCount := 0
-	totalChars := 0
-	totalMedia := 0
-	for _, x := range current {
-		totalCount += componentCount(x)
-		totalChars += textDisplayCharCount(x)
-		totalMedia += mediaItemCount(x)
-	}
-	totalCount += componentCount(c)
-	totalChars += textDisplayCharCount(c)
-	totalMedia += mediaItemCount(c)
-	return totalCount <= maxComponentsPerMessage &&
-		totalChars <= maxTextDisplayCharsTotal &&
-		totalMedia <= maxMediaItemsTotal
-}
-
 // Plan packs a top-level component array into the smallest number of
 // Discord-message-sized chunks, splitting only at top-level boundaries.
-// Returns an error if a single component exceeds per-component caps and
-// could never fit a message on its own.
 func Plan(components []any) ([][]any, error) {
-	for _, c := range components {
-		if err := validateComponent(c); err != nil {
+	var chunks [][]any
+	var current []any
+	var size utils.V2MessageSize
+	for _, component := range components {
+		var next utils.V2MessageSize
+		if err := next.Count(component); err != nil {
 			return nil, err
 		}
-	}
-
-	var out [][]any
-	var current []any
-	for _, c := range components {
-		if !fits(current, c) {
-			if len(current) == 0 {
-				// Single component doesn't fit on its own — should have been
-				// caught by validateComponent above, but treat defensively.
-				return nil, fmt.Errorf("component too large to fit in a single Discord message")
-			}
-			out = append(out, current)
-			current = nil
+		if err := validateStructure(component); err != nil {
+			return nil, err
 		}
-		current = append(current, c)
+		if err := next.Validate(); err != nil {
+			return nil, err
+		}
+		combined := utils.V2MessageSize{
+			Components: size.Components + next.Components,
+			TextChars:  size.TextChars + next.TextChars,
+			MediaItems: size.MediaItems + next.MediaItems,
+		}
+		if combined.Validate() != nil {
+			chunks = append(chunks, current)
+			current = nil
+			combined = next
+		}
+		current = append(current, component)
+		size = combined
 	}
-	if len(current) > 0 {
-		out = append(out, current)
+	if len(current) != 0 {
+		chunks = append(chunks, current)
 	}
-	return out, nil
+	return chunks, nil
 }
