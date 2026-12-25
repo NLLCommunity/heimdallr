@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
@@ -62,7 +63,7 @@ func TestMigratedGatekeepGuildChangesMethodsAndAdmitsMembers(t *testing.T) {
 	join := func(userID snowflake.ID, name string) {
 		listeners.OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: &events.GenericGuildMember{
 			GenericEvent: events.NewGenericEvent(client, 0, 0), GuildID: 10,
-			Member: discord.Member{User: discord.User{ID: userID, Username: name}},
+			Member: discord.Member{User: discord.User{ID: userID, Username: name}, JoinedAt: new(time.Now())},
 		}})
 	}
 	join(40, "before-switch")

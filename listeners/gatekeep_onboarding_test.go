@@ -88,6 +88,14 @@ func TestConditionalGatekeepOnboarding(t *testing.T) {
 			event.Member.Pending = false
 			OnGatekeepOnboardingUpdate(update)
 			require.Equal(t, []string{"add 20"}, api.actions)
+			if !tc.leaves {
+				// A repeated add with completed flags must not consume the wait.
+				duplicate := *event
+				duplicate.Member.Flags |= discord.MemberFlagCompletedOnboarding
+				duplicate.Member.JoinedAt = new(joinedAt.Truncate(time.Millisecond))
+				OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: &duplicate})
+				require.Equal(t, []string{"add 20"}, api.actions)
+			}
 			if tc.leaves {
 				OnGatekeepMemberLeave(&events.GuildMemberLeave{GuildID: guildID, User: event.Member.User})
 			}

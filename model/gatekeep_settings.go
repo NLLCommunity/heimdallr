@@ -23,7 +23,8 @@ type GatekeepSettings struct {
 	Enabled                 bool
 	PendingRole             snowflake.ID
 	ApprovedRole            snowflake.ID
-	HideApprovalAttribution bool `gorm:"not null;default:false"`
+	ConditionalSinceMS      int64 `gorm:"not null;default:0"`
+	HideApprovalAttribution bool  `gorm:"not null;default:false"`
 }
 
 func (s GatekeepSettings) HasDistinctRoles() bool {
@@ -136,6 +137,11 @@ func saveGatekeepConfiguration(guildID snowflake.ID, shared, manual map[string]a
 		if err := upsertGatekeepSettings(tx.Model(&GatekeepSettings{}), guildID, shared); err != nil {
 			return err
 		}
+		if len(shared) > 0 {
+			if err := syncConditionalSince(tx.Where("guild_id = ?", guildID)); err != nil {
+				return err
+			}
+		}
 		if err := upsertGatekeepSettings(tx.Model(&ManualGatekeepSettings{}), guildID, manual); err != nil || conditional == nil {
 			return err
 		}
@@ -155,6 +161,15 @@ func upsertGatekeepSettings(db *gorm.DB, guildID snowflake.ID, columns map[strin
 		Columns:   []clause.Column{{Name: "guild_id"}},
 		DoUpdates: clause.Assignments(columns),
 	}).Create(values).Error
+}
+
+// Keep the original activation time through policy edits and restarts.
+// Upgraded guilds have no history of memberships before this boundary.
+func syncConditionalSince(db *gorm.DB) error {
+	return db.Model(&GatekeepSettings{}).
+		Where("(method = ? AND enabled = 1) <> (conditional_since_ms > 0)", GatekeepConditional).
+		UpdateColumn("conditional_since_ms", gorm.Expr(
+			"CASE WHEN conditional_since_ms = 0 THEN ? ELSE 0 END", db.NowFunc().UnixMilli())).Error
 }
 
 func backfillGatekeepSettings(db *gorm.DB) error {

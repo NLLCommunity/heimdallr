@@ -55,6 +55,9 @@ func InitDB(path string) (*gorm.DB, error) {
 		err = backfillGatekeepSettings(db)
 	}
 	if err == nil {
+		err = syncConditionalSince(db)
+	}
+	if err == nil {
 		err = backfillGatekeepKicks(db)
 	}
 	if err == nil {

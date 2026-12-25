@@ -15,16 +15,34 @@ import (
 
 func OnModerationUserJoin(e *events.GuildMemberJoin) {
 	shared, manual, conditional, err := model.GetGatekeepJoinPolicy(e.GuildID)
-	var failedChecks []string
-	if err != nil {
-		slog.Warn("failed to load Gatekeep settings", "guild_id", e.GuildID, "error", err)
-		if shared.Method == model.GatekeepConditional && shared.Enabled && shared.HasDistinctRoles() && !slices.Contains(e.Member.RoleIDs, shared.ApprovedRole) {
-			assignGatekeepPendingRole(e.GenericGuildMember, shared.PendingRole, e.Member.RoleIDs)
-		}
-	} else if shouldWaitForOnboarding(shared, e.Member) {
-		if waitForGatekeepOnboarding(e.GenericGuildMember, shared.PendingRole) {
+	waiting := shouldWaitForOnboarding(shared, e.Member)
+	conditionalEnabled := shared.Method == model.GatekeepConditional && shared.Enabled
+	joinedAt := e.Member.JoinedAt
+	if joinedAt != nil && !joinedAt.IsZero() {
+		if conditionalEnabled && joinedAt.UnixMilli() < shared.ConditionalSinceMS {
 			return
 		}
+		if shared.GuildID != 0 {
+			claimed, claimErr := model.ClaimGatekeepJoin(e.GuildID, e.Member.User.ID, *joinedAt, waiting)
+			if claimErr != nil {
+				err = claimErr
+			} else if !claimed {
+				return
+			}
+		}
+	} else if conditionalEnabled {
+		err = fmt.Errorf("cannot identify Conditional membership without a join timestamp")
+	}
+
+	var failedChecks []string
+	if err != nil {
+		slog.Warn("failed to process Gatekeep join", "guild_id", e.GuildID, "user_id", e.Member.User.ID, "error", err)
+		if conditionalEnabled && shared.HasDistinctRoles() && !slices.Contains(e.Member.RoleIDs, shared.ApprovedRole) {
+			assignGatekeepPendingRole(e.GenericGuildMember, shared.PendingRole, e.Member.RoleIDs)
+		}
+	} else if waiting {
+		assignGatekeepPendingRole(e.GenericGuildMember, shared.PendingRole, e.Member.RoleIDs)
+		return
 	} else {
 		failedChecks = applyGatekeep(e.GenericGuildMember, shared, manual, conditional, e.Member.RoleIDs)
 	}

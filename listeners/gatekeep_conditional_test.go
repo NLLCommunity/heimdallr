@@ -93,7 +93,7 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 	}
 	guildSettings, err := model.GetGuildSettings(guildID)
 	require.NoError(t, err)
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		name             string
 		disabled         bool
 		rules            []model.GatekeepRule
@@ -169,7 +169,7 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 			client := &bot.Client{Caches: caches, Rest: &tc.api}
 			OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: &events.GenericGuildMember{
 				GenericEvent: events.NewGenericEvent(client, 0, 0), GuildID: guildID,
-				Member: discord.Member{User: discord.User{ID: 80}, RoleIDs: tc.roles, Flags: tc.flags, JoinedAt: new(time.Now())},
+				Member: discord.Member{User: discord.User{ID: 80}, RoleIDs: tc.roles, Flags: tc.flags, JoinedAt: new(time.Now().Add(time.Duration(i+1) * time.Second))},
 			}})
 			require.Equal(t, tc.actions, tc.api.actions)
 			for _, message := range tc.api.messages {
@@ -231,4 +231,38 @@ func TestJoinWithUnreadableConditionalRules(t *testing.T) {
 		OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: event})
 		require.Equal(t, []string{"add 20"}, api.actions, method)
 	}
+}
+
+func TestGatekeepReplayAfterMethodSwitch(t *testing.T) {
+	original := model.DB
+	db, err := model.InitDB(filepath.Join(t.TempDir(), "replay.db"))
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { model.DB = original; require.NoError(t, conn.Close()) })
+	api := &gatekeepJoinREST{}
+	joined := time.Now().UTC().Add(-24 * time.Hour)
+	event := &events.GenericGuildMember{GenericEvent: events.NewGenericEvent(&bot.Client{Rest: api, Caches: cache.New()}, 0, 0), GuildID: 10,
+		Member: discord.Member{User: discord.User{ID: 80}, JoinedAt: &joined}}
+	join := func() { OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: event}) }
+	require.NoError(t, model.UpdateGatekeepSettings(10, map[string]any{"method": model.GatekeepManual, "enabled": true, "pending_role": 20, "approved_role": 30}, map[string]any{"add_pending_role_on_join": true}))
+	join()
+	require.Equal(t, []string{"add 20"}, api.actions)
+	event.Member.RoleIDs = []snowflake.ID{20}
+	policy := model.ConditionalGatekeepSettings{Rules: []model.GatekeepRule{{Name: "Pass", Enabled: true, Expression: "true"}}}
+	require.NoError(t, model.SaveGatekeepConfiguration(10, map[string]any{"method": model.GatekeepConditional}, nil, &policy))
+	join()
+	event.Member.User.ID = 81 // Membership predates the bot. No record exists.
+	join()
+	require.Equal(t, []string{"add 20"}, api.actions)
+	event.Member.User.ID = 80
+	event.Member.RoleIDs = nil
+	later := time.Now().UTC().Add(time.Hour)
+	event.Member.JoinedAt = &later
+	join()
+	event.Member.JoinedAt = new(later.Truncate(time.Millisecond))
+	join()
+	event.Member.JoinedAt = &joined
+	join()
+	require.Equal(t, []string{"add 20", "add 30"}, api.actions)
 }

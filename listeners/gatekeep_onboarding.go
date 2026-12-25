@@ -7,7 +7,6 @@ import (
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
-	"github.com/disgoorg/snowflake/v2"
 
 	"github.com/NLLCommunity/heimdallr/gatekeep"
 	"github.com/NLLCommunity/heimdallr/model"
@@ -17,20 +16,6 @@ func shouldWaitForOnboarding(settings model.GatekeepSettings, member discord.Mem
 	return settings.Method == model.GatekeepConditional && settings.Enabled && settings.HasDistinctRoles() &&
 		!slices.Contains(member.RoleIDs, settings.ApprovedRole) &&
 		member.Flags.Has(discord.MemberFlagStartedOnboarding) && !member.Flags.Has(discord.MemberFlagCompletedOnboarding)
-}
-
-func waitForGatekeepOnboarding(e *events.GenericGuildMember, pendingRole snowflake.ID) bool {
-	if e.Member.JoinedAt == nil {
-		slog.Warn("waiting Gatekeep join has no join timestamp", "guild_id", e.GuildID, "user_id", e.Member.User.ID)
-		assignGatekeepPendingRole(e, pendingRole, e.Member.RoleIDs)
-		return false
-	}
-	err := model.RecordGatekeepOnboarding(e.GuildID, e.Member.User.ID, *e.Member.JoinedAt)
-	if err != nil {
-		slog.Warn("failed to record waiting Gatekeep join", "guild_id", e.GuildID, "user_id", e.Member.User.ID, "error", err)
-	}
-	assignGatekeepPendingRole(e, pendingRole, e.Member.RoleIDs)
-	return err == nil
 }
 
 func OnGatekeepOnboardingUpdate(e *events.GuildMemberUpdate) {
@@ -80,7 +65,7 @@ func OnGatekeepOnboardingUpdate(e *events.GuildMemberUpdate) {
 }
 
 func OnGatekeepMemberLeave(e *events.GuildMemberLeave) {
-	if err := model.CancelGatekeepOnboarding(e.GuildID, e.User.ID); err != nil {
+	if err := model.CancelGatekeepOnboarding(e.GuildID, e.User.ID, e.Member.JoinedAt); err != nil {
 		slog.Warn("failed to cancel waiting Gatekeep join", "guild_id", e.GuildID, "user_id", e.User.ID, "error", err)
 	}
 }
