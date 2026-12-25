@@ -97,6 +97,8 @@ func TestApprovalUsesDedicatedGatekeepSettings(t *testing.T) {
 				}, Rules: []model.GatekeepRule{{Name: "Would fail on join", Expression: "false", Enabled: true}}}
 				require.NoError(t, model.SaveGatekeepConfiguration(200, map[string]any{"method": model.GatekeepConditional}, nil, &policy))
 			}
+			// Approval never evaluates rules, even when Conditional is selected.
+			require.NoError(t, db.Exec("INSERT INTO conditional_gatekeep_settings (guild_id, rules) VALUES (200, 'invalid') ON CONFLICT(guild_id) DO UPDATE SET rules = 'invalid'").Error)
 			interaction, err := discord.UnmarshalInteraction(fmt.Appendf(nil, `{
 				"id":"175928847299117063","application_id":"300","type":2,"token":"test","guild_id":"200",
 				"channel":{"id":"210","type":0},"member":{"user":{"id":"100","username":"moderator"}},

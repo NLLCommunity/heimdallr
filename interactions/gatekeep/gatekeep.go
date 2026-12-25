@@ -63,7 +63,7 @@ func approvedInnerHandler(e *handler.CommandEvent, guild discord.Guild, member d
 		return err
 	}
 
-	settings, manual, policy, err := model.GetGatekeepPolicies(guild.ID)
+	settings, manual, policy, err := model.GetGatekeepApprovalPolicy(guild.ID)
 	isConditional := settings.Method == model.GatekeepConditional
 	var guildSettings *model.GuildSettings
 	if err == nil && settings.Enabled && !isConditional {

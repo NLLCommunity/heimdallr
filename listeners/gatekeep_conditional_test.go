@@ -214,3 +214,21 @@ func TestConditionalGatekeepJoinOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinWithUnreadableConditionalRules(t *testing.T) {
+	original := model.DB
+	db, err := model.InitDB(filepath.Join(t.TempDir(), "invalid.db"))
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { model.DB = original; require.NoError(t, conn.Close()) })
+	require.NoError(t, db.Exec("INSERT INTO conditional_gatekeep_settings (guild_id, rules) VALUES (10, 'invalid')").Error)
+	for i, method := range []model.GatekeepMethod{model.GatekeepManual, model.GatekeepConditional} {
+		require.NoError(t, model.UpdateGatekeepSettings(10, map[string]any{"method": method, "enabled": true, "pending_role": 20, "approved_role": 30}, map[string]any{"add_pending_role_on_join": true}))
+		api := &gatekeepJoinREST{}
+		event := &events.GenericGuildMember{GenericEvent: events.NewGenericEvent(&bot.Client{Rest: api, Caches: cache.New()}, 0, 0), GuildID: 10,
+			Member: discord.Member{User: discord.User{ID: snowflake.ID(90 + i)}, JoinedAt: new(time.Now().Add(time.Second))}}
+		OnModerationUserJoin(&events.GuildMemberJoin{GenericGuildMember: event})
+		require.Equal(t, []string{"add 20"}, api.actions, method)
+	}
+}

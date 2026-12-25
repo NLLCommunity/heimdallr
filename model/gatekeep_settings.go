@@ -52,25 +52,51 @@ func GetManualGatekeepSettings(guildID snowflake.ID) (ManualGatekeepSettings, er
 
 // GetGatekeepConfiguration reads the shared and Manual settings from the same snapshot.
 func GetGatekeepConfiguration(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, error) {
-	shared, manual, _, err := getGatekeepPolicies(guildID, false)
+	shared, manual, _, err := getGatekeepPolicies(guildID, manualPolicy)
 	return shared, manual, err
 }
 
 // GetGatekeepPolicies reads the selector and both policies from the same snapshot.
 func GetGatekeepPolicies(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
-	return getGatekeepPolicies(guildID, true)
+	return getGatekeepPolicies(guildID, allPolicies)
 }
 
-func getGatekeepPolicies(guildID snowflake.ID, includeConditional bool) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
+type gatekeepReadMode int
+
+const (
+	manualPolicy gatekeepReadMode = iota
+	allPolicies
+	joinPolicy
+	approvalPolicy
+)
+
+// GetGatekeepJoinPolicy loads only the selected method. On a policy read error
+// the caller can still use successfully loaded shared roles to hold a join.
+func GetGatekeepJoinPolicy(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
+	return getGatekeepPolicies(guildID, joinPolicy)
+}
+
+// GetGatekeepApprovalPolicy skips rule decoding because moderators bypass rules.
+func GetGatekeepApprovalPolicy(guildID snowflake.ID) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
+	return getGatekeepPolicies(guildID, approvalPolicy)
+}
+
+func getGatekeepPolicies(guildID snowflake.ID, mode gatekeepReadMode) (GatekeepSettings, ManualGatekeepSettings, ConditionalGatekeepSettings, error) {
 	var shared GatekeepSettings
 	var manual ManualGatekeepSettings
 	var conditional ConditionalGatekeepSettings
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Find(&shared, "guild_id = ?", guildID).Error; err != nil {
+			shared = GatekeepSettings{}
 			return err
 		}
-		if err := tx.Find(&manual, "guild_id = ?", guildID).Error; err != nil || !includeConditional {
-			return err
+		if mode == manualPolicy || mode == allPolicies || shared.Method != GatekeepConditional {
+			if err := tx.Find(&manual, "guild_id = ?", guildID).Error; err != nil || mode != allPolicies {
+				return err
+			}
+		}
+		if mode == approvalPolicy {
+			tx = tx.Omit("Rules")
 		}
 		return tx.Find(&conditional, "guild_id = ?", guildID).Error
 	})

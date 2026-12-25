@@ -14,10 +14,13 @@ import (
 )
 
 func OnModerationUserJoin(e *events.GuildMemberJoin) {
-	shared, manual, conditional, err := model.GetGatekeepPolicies(e.GuildID)
+	shared, manual, conditional, err := model.GetGatekeepJoinPolicy(e.GuildID)
 	var failedChecks []string
 	if err != nil {
 		slog.Warn("failed to load Gatekeep settings", "guild_id", e.GuildID, "error", err)
+		if shared.Method == model.GatekeepConditional && shared.Enabled && shared.HasDistinctRoles() && !slices.Contains(e.Member.RoleIDs, shared.ApprovedRole) {
+			assignGatekeepPendingRole(e.GenericGuildMember, shared.PendingRole, e.Member.RoleIDs)
+		}
 	} else if shouldWaitForOnboarding(shared, e.Member) {
 		if waitForGatekeepOnboarding(e.GenericGuildMember, shared.PendingRole) {
 			return
